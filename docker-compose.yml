@@ -1,0 +1,27 @@
+services:
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      ALLOWED_ORIGINS: http://localhost:3000
+      MOCK_MODE: ${MOCK_MODE:-0}
+      STATS_FILE: /data/stats.json
+      RUST_LOG: lc_wrapped_api=info
+    volumes:
+      - api-data:/data
+    deploy:
+      resources:
+        limits: { memory: 128m }
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        API_URL: http://api:8080
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on: [api]
+
+volumes:
+  api-data:

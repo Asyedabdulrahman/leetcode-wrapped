@@ -1,0 +1,47 @@
+export interface Peak {
+  label: string;
+  count: number;
+}
+
+export interface Wrapped {
+  username: string;
+  realName: string | null;
+  avatar: string | null;
+  year: number;
+  generatedAt: number;
+  solved: { total: number; easy: number; medium: number; hard: number };
+  yearStats: {
+    submissions: number;
+    activeDays: number;
+    longestStreak: number;
+    bestMonth: Peak | null;
+    bestWeekday: Peak | null;
+    bestDay: Peak | null;
+    monthly: number[];
+    weekdays: number[];
+    daily: number[];
+    levels: number[];
+    firstWeekday: number;
+  };
+  languages: { name: string; solved: number; percent: number }[];
+  topics: { name: string; solved: number }[];
+  ranking: number | null;
+  contest: {
+    rating: number;
+    globalRanking: number | null;
+    topPercentage: number | null;
+    attended: number;
+    contestsThisYear: number;
+    bestRatingThisYear: number | null;
+    ratingChangeThisYear: number | null;
+    history: { t: number; rating: number }[];
+  } | null;
+  powerLevel: { title: string; tagline: string };
+  activeYears: number[];
+}
+
+export interface SiteStats {
+  activeNow: number;
+  totalWrapped: number;
+  recent: { username: string; avatar: string | null }[];
+}

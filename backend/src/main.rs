@@ -1,0 +1,283 @@
+mod compute;
+mod config;
+mod error;
+mod leetcode;
+mod mock;
+mod stats;
+
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
+
+use axum::{
+    extract::{ConnectInfo, Path, Query, State},
+    http::{header, HeaderMap, HeaderValue, Method},
+    response::IntoResponse,
+    routing::get,
+    Json, Router,
+};
+use chrono::{Datelike, Utc};
+use moka::future::Cache;
+use serde::Deserialize;
+use serde_json::json;
+use tower_http::{compression::CompressionLayer, cors::CorsLayer, trace::TraceLayer};
+
+use compute::Wrapped;
+use config::Config;
+use error::{AppError, FetchError};
+use leetcode::LeetCodeClient;
+use stats::SiteStats;
+
+type Key = (String, i32);
+
+#[derive(Clone)]
+struct AppState {
+    cfg: Arc<Config>,
+    client: LeetCodeClient,
+    cache: Cache<Key, Arc<Wrapped>>,
+    not_found: Cache<Key, ()>,
+    stats: Arc<SiteStats>,
+}
+
+#[derive(Deserialize)]
+struct YearQuery {
+    year: Option<i32>,
+}
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "lc_wrapped_api=info,tower_http=warn".into()),
+        )
+        .init();
+
+    let cfg = Arc::new(Config::from_env());
+    let state = AppState {
+        client: LeetCodeClient::new(&cfg),
+        cache: Cache::builder()
+            .max_capacity(cfg.cache_capacity)
+            .time_to_live(cfg.cache_ttl)
+            .build(),
+        not_found: Cache::builder().max_capacity(10_000).time_to_live(cfg.not_found_ttl).build(),
+        stats: Arc::new(SiteStats::load(cfg.stats_file.clone(), cfg.rate_limit_per_min)),
+        cfg: cfg.clone(),
+    };
+
+    // Background housekeeping: prune counters every 30s, save them every 60s.
+    {
+        let stats = state.stats.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(30));
+            let mut n = 0u64;
+            loop {
+                tick.tick().await;
+                stats.prune();
+                n += 1;
+                if n % 2 == 0 {
+                    stats.save().await;
+                }
+            }
+        });
+    }
+
+    let origins: Vec<HeaderValue> = cfg.allowed_origins.iter().filter_map(|o| o.parse().ok()).collect();
+    let cors = CorsLayer::new()
+        .allow_origin(origins)
+        .allow_methods([Method::GET])
+        .max_age(Duration::from_secs(3600));
+
+    let app = Router::new()
+        .route("/api/health", get(health))
+        .route("/api/stats", get(site_stats))
+        .route("/api/wrapped/{username}", get(wrapped))
+        .route("/api/compare/{a}/{b}", get(compare))
+        .layer(CompressionLayer::new())
+        .layer(cors)
+        .layer(TraceLayer::new_for_http())
+        .with_state(state.clone());
+
+    let addr = SocketAddr::from(([0, 0, 0, 0], cfg.port));
+    let listener = tokio::net::TcpListener::bind(addr).await.expect("bind port");
+    tracing::info!(%addr, mock = cfg.mock, "listening");
+
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .expect("server");
+
+    state.stats.save().await;
+    tracing::info!("stopped");
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let term = async {
+        if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            s.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+    tokio::select! { _ = ctrl_c => {}, _ = term => {} }
+}
+
+// ---------- helpers ----------
+
+fn client_ip(cfg: &Config, headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
+    if cfg.trust_proxy {
+        if let Some(ip) = headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next())
+            .and_then(|v| v.trim().parse().ok())
+        {
+            return ip;
+        }
+    }
+    peer.ip()
+}
+
+fn validate_username(u: &str) -> Result<String, AppError> {
+    let u = u.trim().trim_start_matches('@');
+    let ok = !u.is_empty()
+        && u.len() <= 40
+        && u.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    if ok {
+        Ok(u.to_string())
+    } else {
+        Err(AppError::BadRequest("That doesn't look like a LeetCode username.".into()))
+    }
+}
+
+fn validate_year(y: Option<i32>) -> Result<i32, AppError> {
+    let now = Utc::now().year();
+    let y = y.unwrap_or(now);
+    if (2015..=now).contains(&y) {
+        Ok(y)
+    } else {
+        Err(AppError::BadRequest(format!("Year must be between 2015 and {now}.")))
+    }
+}
+
+/// Cached, de-duplicated fetch: many concurrent requests for the same user
+/// share one upstream call (moka's try_get_with).
+async fn get_wrapped(state: &AppState, username: &str, year: i32) -> Result<Arc<Wrapped>, FetchError> {
+    let key = (username.to_lowercase(), year);
+    if state.not_found.contains_key(&key) {
+        return Err(FetchError::NotFound);
+    }
+    let res = state
+        .cache
+        .try_get_with(key.clone(), async {
+            let raw = if state.cfg.mock {
+                if username.to_lowercase().starts_with("missing") {
+                    return Err(FetchError::NotFound);
+                }
+                mock::profile(username, year)
+            } else {
+                state.client.fetch(username, year).await?
+            };
+            Ok(Arc::new(compute::build(raw, year)))
+        })
+        .await;
+    match res {
+        Ok(w) => {
+            state.stats.record_wrap(&w.username, w.avatar.clone());
+            Ok(w)
+        }
+        Err(e) => {
+            let e = (*e).clone();
+            if matches!(e, FetchError::NotFound) {
+                state.not_found.insert(key, ()).await;
+            }
+            Err(e)
+        }
+    }
+}
+
+fn cacheable(body: impl IntoResponse) -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "public, max-age=600, s-maxage=3600")], body)
+}
+
+// ---------- handlers ----------
+
+async fn health(State(s): State<AppState>) -> impl IntoResponse {
+    Json(json!({ "ok": true, "mock": s.cfg.mock, "cached": s.cache.entry_count() }))
+}
+
+async fn site_stats(
+    State(s): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    s.stats.touch(client_ip(&s.cfg, &headers, peer));
+    let (active, total, recent) = s.stats.snapshot();
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({ "activeNow": active, "totalWrapped": total, "recent": recent })),
+    )
+}
+
+async fn wrapped(
+    State(s): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(username): Path<String>,
+    Query(q): Query<YearQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let ip = client_ip(&s.cfg, &headers, peer);
+    s.stats.touch(ip);
+    if !s.stats.allow(ip) {
+        return Err(AppError::RateLimited);
+    }
+    let username = validate_username(&username)?;
+    let year = validate_year(q.year)?;
+    let w = get_wrapped(&s, &username, year).await?;
+    Ok(cacheable(Json(w)))
+}
+
+async fn compare(
+    State(s): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path((a, b)): Path<(String, String)>,
+    Query(q): Query<YearQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let ip = client_ip(&s.cfg, &headers, peer);
+    s.stats.touch(ip);
+    if !s.stats.allow(ip) {
+        return Err(AppError::RateLimited);
+    }
+    let (a, b) = (validate_username(&a)?, validate_username(&b)?);
+    let year = validate_year(q.year)?;
+    let (wa, wb) = tokio::join!(get_wrapped(&s, &a, year), get_wrapped(&s, &b, year));
+    Ok(cacheable(Json(json!({ "a": wa?, "b": wb? }))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usernames() {
+        assert_eq!(validate_username("@lee_215").unwrap(), "lee_215");
+        assert!(validate_username("").is_err());
+        assert!(validate_username("a b").is_err());
+        assert!(validate_username("x/../y").is_err());
+        assert!(validate_username(&"a".repeat(41)).is_err());
+    }
+
+    #[test]
+    fn years() {
+        assert!(validate_year(Some(2014)).is_err());
+        assert!(validate_year(Some(Utc::now().year() + 1)).is_err());
+        assert_eq!(validate_year(None).unwrap(), Utc::now().year());
+    }
+}

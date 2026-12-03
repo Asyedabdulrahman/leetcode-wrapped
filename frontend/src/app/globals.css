@@ -1,0 +1,58 @@
+@import "tailwindcss";
+@import "@fontsource/archivo-black/400.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/700.css";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/700.css";
+
+@theme {
+  --font-display: "Archivo Black", "Arial Black", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: "Inter", system-ui, sans-serif;
+  --color-paper: #f4f3ee;
+  --color-ink: #0d0d0d;
+  --color-lime: #d4ff3a;
+  --color-mint: #3ddc5a;
+  --color-hot: #ff4fa8;
+  --color-cobalt: #2f3bff;
+  --color-lilac: #c9b8ff;
+  --color-tangerine: #ff7a1a;
+}
+
+html,
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tracking-mono {
+  letter-spacing: 0.18em;
+}
+
+/* Hard offset shadow used on the input, buttons and cards */
+.offset-shadow {
+  box-shadow: 6px 6px 0 0 var(--color-ink);
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(0.8); }
+}
+.pulse-dot {
+  animation: pulse-dot 1.6s ease-in-out infinite;
+}
+
+@keyframes marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.marquee {
+  animation: marquee 40s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-dot, .marquee { animation: none; }
+}
