@@ -41,15 +41,16 @@ Tests: `cd backend && cargo test`
 
 | Endpoint | Notes |
 |---|---|
-| `GET /api/wrapped/:username?year=` | Full wrapped summary. Cached 6h. 404 for unknown users (cached 10 min) |
+| `GET /api/wrapped/:username?year=` | Full wrapped summary. Fresh for 24h, last-known kept 7 days. 404 for unknown users (cached 10 min) |
 | `GET /api/compare/:a/:b?year=` | Both summaries, fetched in parallel |
 | `GET /api/stats` | `activeNow`, `totalWrapped`, `recent` |
 | `GET /api/health` | Liveness |
 
 ### How it stays robust and cheap
 
-- **One upstream call per user per 6h.** moka cache with `try_get_with`: 100 people opening the same profile at once share one LeetCode request.
-- **Upstream protection.** At most `MAX_UPSTREAM_CONCURRENCY` (default 8) requests to LeetCode at a time. Retries with backoff on timeouts, 429 and 5xx. 10s timeout.
+- **One upstream call per user per 24h.** moka cache with `try_get_with`: 100 people opening the same profile at once share one LeetCode request. The cache is saved to disk, so restarts don't refetch.
+- **Upstream protection.** At most `MAX_UPSTREAM_CONCURRENCY` (default 4) requests to LeetCode at a time, at least 250 ms apart. Retries with backoff on timeouts and 5xx.
+- **Circuit breaker.** A 403, 429 or challenge page pauses all LeetCode calls (15 min, doubling up to 2h). Meanwhile, profiles seen in the last 7 days are still served, and new visitors get a clear "try again later" message. See [ARCHITECTURE.md](ARCHITECTURE.md#3-how-it-avoids-getting-blocked-and-what-happens-if-it-is).
 - **No long hangs in a spike.** A request waits at most `QUEUE_WAIT_SECS` (15s) for a LeetCode slot, then gets a fast 503 "busy". The browser retries quietly up to 3 times.
 - **Abuse protection.** Per-IP limit (default 30/min) on wrapped/compare. Strict username and year validation.
 - **Never crashes on bad data.** All LeetCode fields are optional/defaulted. A malformed calendar becomes an empty year.
@@ -64,9 +65,13 @@ Tests: `cd backend && cargo test`
 | `PORT` | 8080 |
 | `MOCK_MODE` | off |
 | `ALLOWED_ORIGINS` | `http://localhost:3000` (comma-separated; only needed if the browser calls the API directly) |
-| `CACHE_TTL_SECS` / `CACHE_CAPACITY` | 21600 / 50000 |
+| `CACHE_TTL_SECS` / `STALE_TTL_SECS` / `CACHE_CAPACITY` | 86400 / 604800 / 50000 |
+| `CACHE_FILE` | unset (cache kept in memory only) |
 | `NOT_FOUND_TTL_SECS` | 600 |
-| `MAX_UPSTREAM_CONCURRENCY` | 8 |
+| `MAX_UPSTREAM_CONCURRENCY` | 4 |
+| `MIN_UPSTREAM_INTERVAL_MS` | 250 |
+| `BLOCK_PAUSE_SECS` / `MAX_BLOCK_PAUSE_SECS` | 900 / 7200 |
+| `UPSTREAM_USER_AGENT` | `leetwrapped.in (+https://leetwrapped.in)` |
 | `QUEUE_WAIT_SECS` | 15 |
 | `UPSTREAM_TIMEOUT_SECS` | 10 |
 | `RATE_LIMIT_PER_MIN` | 30 |
@@ -78,14 +83,12 @@ Frontend: `API_URL` (rewrite target used in local dev, fixed at build time), `NE
 
 ## Deploy
 
-See **[DEPLOY.md](DEPLOY.md)** for step-by-step instructions for leetwrapped.in on one small server.
+See **[DEPLOY.md](DEPLOY.md)**. Two options:
 
-```bash
-cp .env.example .env            # set DOMAIN
-docker compose up -d --build    # Caddy (HTTPS on 80/443) + Next.js + Rust API
-```
+- **Website on Vercel + API on a small server** (`docker-compose.api.yml`). Set `NEXT_PUBLIC_API_URL=https://api.leetwrapped.in` on Vercel, with Root Directory `frontend`.
+- **Everything on one server** (`docker-compose.yml`): Caddy HTTPS + Next.js + API.
 
-Run **one** API instance. The cache, counters and rate limits are in memory. To scale out later, move them to Redis.
+Run **one** API instance. The caches, counters and limits live in its memory (saved to disk). To scale out later, move them to Redis.
 
 ## Data notes
 

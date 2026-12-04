@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::leetcode::RawProfile;
 
@@ -15,7 +15,7 @@ const MONTHS: [&str; 12] = [
 /// Index 0 = Sunday, matching JavaScript's Date.getDay() and the heatmap rows.
 const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Wrapped {
     pub username: String,
@@ -33,7 +33,7 @@ pub struct Wrapped {
     pub active_years: Vec<i32>,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Solved {
     pub total: u64,
     pub easy: u64,
@@ -41,13 +41,13 @@ pub struct Solved {
     pub hard: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Peak {
     pub label: String,
     pub count: u32,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YearStats {
     pub submissions: u32,
@@ -66,20 +66,20 @@ pub struct YearStats {
     pub first_weekday: u8,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Lang {
     pub name: String,
     pub solved: u64,
     pub percent: f64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Topic {
     pub name: String,
     pub solved: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContestSummary {
     pub rating: f64,
@@ -92,13 +92,13 @@ pub struct ContestSummary {
     pub history: Vec<RatingPoint>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RatingPoint {
     pub t: i64,
     pub rating: f64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PowerLevel {
     pub title: String,
     pub tagline: String,

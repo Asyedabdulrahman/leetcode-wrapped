@@ -4,6 +4,7 @@ mod error;
 mod leetcode;
 mod mock;
 mod stats;
+mod store;
 
 use std::{
     net::{IpAddr, SocketAddr},
@@ -29,14 +30,13 @@ use config::Config;
 use error::{AppError, FetchError};
 use leetcode::LeetCodeClient;
 use stats::SiteStats;
-
-type Key = (String, i32);
+use store::{Key, Store};
 
 #[derive(Clone)]
 struct AppState {
     cfg: Arc<Config>,
     client: LeetCodeClient,
-    cache: Cache<Key, Arc<Wrapped>>,
+    store: Arc<Store>,
     not_found: Cache<Key, ()>,
     stats: Arc<SiteStats>,
 }
@@ -58,18 +58,19 @@ async fn main() {
     let cfg = Arc::new(Config::from_env());
     let state = AppState {
         client: LeetCodeClient::new(&cfg),
-        cache: Cache::builder()
-            .max_capacity(cfg.cache_capacity)
-            .time_to_live(cfg.cache_ttl)
-            .build(),
+        store: Arc::new(Store::new(cfg.cache_ttl, cfg.stale_ttl, cfg.cache_capacity, cfg.cache_file.clone())),
         not_found: Cache::builder().max_capacity(10_000).time_to_live(cfg.not_found_ttl).build(),
         stats: Arc::new(SiteStats::load(cfg.stats_file.clone(), cfg.rate_limit_per_min)),
         cfg: cfg.clone(),
     };
 
-    // Background housekeeping: prune counters every 30s, save them every 60s.
+    state.store.load().await;
+
+    // Background housekeeping: prune counters every 30s, save them every 60s,
+    // save the profile cache every 5 minutes.
     {
         let stats = state.stats.clone();
+        let store = state.store.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(30));
             let mut n = 0u64;
@@ -79,6 +80,9 @@ async fn main() {
                 n += 1;
                 if n % 2 == 0 {
                     stats.save().await;
+                }
+                if n % 10 == 0 {
+                    store.save().await;
                 }
             }
         });
@@ -110,6 +114,7 @@ async fn main() {
         .expect("server");
 
     state.stats.save().await;
+    state.store.save().await;
     tracing::info!("stopped");
 }
 
@@ -174,14 +179,16 @@ fn validate_year(y: Option<i32>) -> Result<i32, AppError> {
 }
 
 /// Cached, de-duplicated fetch: many concurrent requests for the same user
-/// share one upstream call (moka's try_get_with).
+/// share one upstream call (moka's try_get_with). If LeetCode fails or has paused
+/// us, fall back to the last-known profile (up to STALE_TTL old) instead of an error.
 async fn get_wrapped(state: &AppState, username: &str, year: i32) -> Result<Arc<Wrapped>, FetchError> {
-    let key = (username.to_lowercase(), year);
+    let key: Key = store::key(username, year);
     if state.not_found.contains_key(&key) {
         return Err(FetchError::NotFound);
     }
     let res = state
-        .cache
+        .store
+        .fresh
         .try_get_with(key.clone(), async {
             let raw = if state.cfg.mock {
                 if username.to_lowercase().starts_with("missing") {
@@ -191,7 +198,9 @@ async fn get_wrapped(state: &AppState, username: &str, year: i32) -> Result<Arc<
             } else {
                 state.client.fetch(username, year).await?
             };
-            Ok(Arc::new(compute::build(raw, year)))
+            let w = Arc::new(compute::build(raw, year));
+            state.store.remember(w.clone()).await;
+            Ok(w)
         })
         .await;
     match res {
@@ -203,6 +212,11 @@ async fn get_wrapped(state: &AppState, username: &str, year: i32) -> Result<Arc<
             let e = (*e).clone();
             if matches!(e, FetchError::NotFound) {
                 state.not_found.insert(key, ()).await;
+                return Err(e);
+            }
+            if let Some(w) = state.store.stale.get(&key).await {
+                tracing::info!(username, error = %e, "LeetCode unavailable; serving last-known profile");
+                return Ok(w);
             }
             Err(e)
         }
@@ -216,7 +230,12 @@ fn cacheable(body: impl IntoResponse) -> impl IntoResponse {
 // ---------- handlers ----------
 
 async fn health(State(s): State<AppState>) -> impl IntoResponse {
-    Json(json!({ "ok": true, "mock": s.cfg.mock, "cached": s.cache.entry_count() }))
+    Json(json!({
+        "ok": true,
+        "mock": s.cfg.mock,
+        "upstream": s.client.breaker.status(),
+        "cache": { "fresh": s.store.fresh.entry_count(), "known": s.store.stale.entry_count() },
+    }))
 }
 
 async fn site_stats(

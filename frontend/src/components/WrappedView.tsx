@@ -37,8 +37,9 @@ export function WrappedView({ username, year, demo }: { username: string; year?:
       .catch((e) => {
         if ((e as Error).name === "AbortError") return;
         const err = e instanceof ApiError ? e : new ApiError(0, "Something went wrong.");
-        // Server is busy (503): wait and retry quietly, up to 3 times.
-        if (err.status === 503 && busyRetries.current < 3) {
+        // Server queue is full ("busy"): wait and retry quietly, up to 3 times.
+        // ("paused" means LeetCode asked us to slow down for minutes: show it, don't hammer.)
+        if (err.code === "busy" && busyRetries.current < 3) {
           busyRetries.current += 1;
           setBusyNote("Lots of people are unwrapping right now. Hang tight…");
           timer = setTimeout(() => setAttempt((a) => a + 1), 5000 * busyRetries.current);

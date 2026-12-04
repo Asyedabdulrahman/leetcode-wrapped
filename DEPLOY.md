@@ -1,36 +1,41 @@
 # Deploying leetwrapped.in
 
-Total time: about 30–45 minutes. Cost: about $6–12 a month for the server, plus the domain.
+Two ways to host it. Both need one small always-on server for the Rust API, because its cache, counters and LeetCode protections live in memory.
+
+| | **A. Vercel + API server** (recommended for you) | **B. Everything on one server** |
+|---|---|---|
+| Website (Next.js) | Vercel | Your server |
+| Rust API | Your server, at `api.leetwrapped.in` | Your server |
+| Setup | `docker-compose.api.yml` | `docker-compose.yml` |
+| Notes | Vercel's free Hobby plan is for non-commercial use only | Cheapest; one bill |
 
 ```
-Visitor ──HTTPS──> Caddy (:443, automatic certificate)
-                     ├── /api/*  -> Rust API   (cache, limits, LeetCode)
-                     └── /*      -> Next.js    (pages)
+A:  Browser ──> leetwrapped.in (Vercel: pages)
+       └──────> api.leetwrapped.in (your server: Caddy -> Rust API -> LeetCode)
+
+B:  Browser ──> leetwrapped.in (your server: Caddy ─┬─ /api -> Rust API -> LeetCode
+                                                      └─ pages -> Next.js)
 ```
 
-## 1. Rent a server
+---
+
+## Step 1: rent a server (both options)
 
 Pick a location near your users. For India:
 
 | Provider | Region | Plan |
 |---|---|---|
-| DigitalOcean | Bangalore (BLR1) | Basic droplet, **2 GB RAM** |
-| AWS Lightsail | Mumbai | **2 GB** plan |
-| Hetzner | Singapore | CPX11 / 2 GB |
+| DigitalOcean | Bangalore (BLR1) | Basic droplet, 1 GB (option A) / 2 GB (option B) |
+| AWS Lightsail | Mumbai | 1 GB (A) / 2 GB (B) |
+| Hetzner | Singapore | smallest plan |
 
-- OS: **Ubuntu 24.04**
-- 2 GB RAM is recommended, because building the website needs about 1.5 GB. A 1 GB server works if you add swap (step 3).
-- Add your SSH key while creating it, or note the root password.
+OS: **Ubuntu 24.04**. Add your SSH key while creating it.
 
-## 2. Check that LeetCode allows requests from this server
-
-Connect to the server from PowerShell, using the IP from your provider's dashboard:
+## Step 2: check that LeetCode answers this server
 
 ```powershell
 ssh root@YOUR_SERVER_IP
 ```
-
-Then, on the server:
 
 ```bash
 curl -s -X POST https://leetcode.com/graphql \
@@ -38,98 +43,142 @@ curl -s -X POST https://leetcode.com/graphql \
   -d '{"query":"{ matchedUser(username:\"YOUR_LEETCODE_USERNAME\"){ username } }"}'
 ```
 
-- ✅ `{"data":{"matchedUser":{"username":"..."}}}`: good, carry on.
-- ❌ An HTML page or a 403: LeetCode is blocking this provider's IP range. Delete the server and try another provider or region before going further.
+- ✅ `{"data":{"matchedUser":{"username":"..."}}}`: carry on.
+- ❌ An HTML page or a 403: this provider's IPs are blocked. Delete the server and try another provider or region.
 
-## 3. Install Docker (and swap on 1 GB servers)
+## Step 3: install Docker
 
 ```bash
 curl -fsSL https://get.docker.com | sh
-
-# Firewall: SSH + web only
 ufw allow OpenSSH && ufw allow 80 && ufw allow 443 && ufw --force enable
 
-# Only if the server has 1 GB RAM:
+# 1 GB servers only (option B needs memory to build the website):
 fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
 echo '/swapfile none swap sw 0 0' >> /etc/fstab
 ```
 
-## 4. Point the domain at the server
-
-At your domain registrar (or at Cloudflare, if you moved the domain's DNS there), add:
-
-| Type | Name | Value |
-|---|---|---|
-| A | `@` | YOUR_SERVER_IP |
-| A | `www` | YOUR_SERVER_IP |
-
-If you use Cloudflare, set both records to **DNS only (grey cloud)** for now. Caddy needs to reach the server directly the first time it gets the certificate.
-
-Check that it's working (it can take 5–30 minutes):
-
-```bash
-ping leetwrapped.in     # should show YOUR_SERVER_IP
-```
-
-## 5. Start the site
+## Step 4: get the code and settings
 
 ```bash
 git clone https://github.com/Asyedabdulrahman/leetcode-wrapped.git
 cd leetcode-wrapped
-cp .env.example .env          # DOMAIN=leetwrapped.in is already set
-docker compose up -d --build  # first build: ~5–10 minutes
+cp .env.example .env
+nano .env        # put your real email in UPSTREAM_USER_AGENT, then Ctrl+O, Enter, Ctrl+X
 ```
 
-Open **https://leetwrapped.in**. The padlock should appear within a minute of the build finishing.
+---
 
-Useful commands:
+## Option A: Vercel + API server
+
+### A1. DNS
+
+At your domain registrar (or Cloudflare, set to **DNS only / grey cloud** for now), add:
+
+| Type | Name | Value |
+|---|---|---|
+| A | `api` | YOUR_SERVER_IP |
+
+(Vercel tells you the records for `leetwrapped.in` itself in step A3.)
+
+### A2. Start the API on the server
 
 ```bash
-docker compose ps                      # all three should be "running"
-docker compose logs -f api             # API logs (Ctrl+C to stop watching)
-docker compose logs caddy | tail -50   # certificate problems show here
+docker compose -f docker-compose.api.yml up -d --build    # first build ~3–5 min
+curl https://api.leetwrapped.in/api/health                # {"ok":true,...}
 ```
 
-## 6. Turn on Cloudflare protection (optional, recommended)
+### A3. Deploy the website on Vercel
+
+1. https://vercel.com → **Add New → Project** → import `Asyedabdulrahman/leetcode-wrapped`.
+2. **Root Directory:** `frontend` (important). The framework is detected as Next.js.
+3. **Environment Variables:**
+
+   | Name | Value |
+   |---|---|
+   | `NEXT_PUBLIC_API_URL` | `https://api.leetwrapped.in` |
+   | `NEXT_PUBLIC_SITE_NAME` | `leetwrapped.in` |
+   | `NEXT_PUBLIC_SITE_URL` | `https://leetwrapped.in` |
+
+4. Click **Deploy**.
+5. **Settings → Domains**: add `leetwrapped.in` and `www.leetwrapped.in`, then create the DNS records Vercel shows you at your registrar.
+
+To test a Vercel preview URL (`something.vercel.app`) before the domain works, add it on the server and restart:
+
+```bash
+sed -i 's|^ALLOWED_ORIGINS=.*|ALLOWED_ORIGINS=https://leetwrapped.in,https://www.leetwrapped.in,https://YOUR-PROJECT.vercel.app|' .env
+docker compose -f docker-compose.api.yml up -d
+```
+
+Every `git push` to GitHub redeploys the website automatically. The API updates with the commands in "Updating" below.
+
+---
+
+## Option B: everything on one server
+
+DNS: `A @ → YOUR_SERVER_IP` and `A www → YOUR_SERVER_IP` (grey cloud at first if you use Cloudflare).
+
+```bash
+docker compose up -d --build     # first build ~5–10 min
+```
+
+Open https://leetwrapped.in.
+
+---
+
+## Cloudflare protection (optional, either option)
 
 Once HTTPS works:
 
-1. In Cloudflare **DNS**, switch both records to **Proxied (orange cloud)**.
-2. **SSL/TLS → Overview**: set the mode to **Full (strict)**.
-3. On the server, so rate limits use the real visitor IP instead of Cloudflare's:
+1. In Cloudflare DNS, switch the records that point to **your server** to **Proxied (orange cloud)**. Leave Vercel's records alone.
+2. **SSL/TLS → Overview**: set **Full (strict)**.
+3. On the server:
    ```bash
-   cd ~/leetcode-wrapped
    sed -i 's/^REAL_IP_HEADER=.*/REAL_IP_HEADER=cf-connecting-ip/' .env
-   docker compose up -d
+   docker compose -f docker-compose.api.yml up -d     # option B: docker compose up -d
    ```
 
-## Updating the site
-
-After new code is pushed to GitHub:
+## Updating the API
 
 ```bash
 cd ~/leetcode-wrapped
 git pull
-docker compose up -d --build
+docker compose -f docker-compose.api.yml up -d --build   # option B: docker compose up -d --build
 ```
 
-Restarting empties the profile cache. It refills from LeetCode as people visit. The "developers wrapped" counter is kept in a Docker volume and survives restarts.
+Restarts keep the profile cache and counters, which are saved in a Docker volume.
 
-## If something goes wrong
+## Watching for LeetCode blocks
+
+```bash
+curl -s https://api.leetwrapped.in/api/health     # option B: https://leetwrapped.in/api/health
+docker compose -f docker-compose.api.yml logs api | grep -i "limiting us"
+```
+
+`"upstream":{"state":"ok"}` is healthy. `"state":"paused"` means LeetCode recently answered 403/429 or a challenge page. The API then:
+- stops calling LeetCode for 15 minutes (30, 60, then up to 2 hours if it keeps happening),
+- keeps serving every profile it has seen in the last 7 days,
+- shows new visitors "LeetCode is limiting requests right now. Please try again in a few minutes."
+
+If it pauses often, lower `MAX_UPSTREAM_CONCURRENCY` to 2 in `.env` and restart. If it stays blocked for days, email LeetCode support about the project before trying anything else.
+
+## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| No padlock / certificate error | `docker compose logs caddy`. Usually DNS isn't pointing at the server yet, or Cloudflare is orange before the first certificate. Switch it to grey and run `docker compose restart caddy`. |
-| Every username says "LeetCode is not responding" | LeetCode is blocking the server. Run the step 2 check again. |
-| "Lots of people are unwrapping right now" | Normal during a spike. Requests retry automatically. If it happens constantly, raise `MAX_UPSTREAM_CONCURRENCY` in `.env` (for example to 12) and run `docker compose up -d`. Don't go much higher, or LeetCode may block you. |
-| Build killed / out of memory | Add swap (step 3) or use a 2 GB server. |
+| No padlock / certificate error | `docker compose ... logs caddy`. DNS isn't pointing at the server yet, or Cloudflare is orange before the first certificate. Switch it to grey and restart caddy. |
+| Website loads, every lookup says "Can't reach the server" | Check `NEXT_PUBLIC_API_URL` on Vercel (redeploy after changing it), and that `ALLOWED_ORIGINS` contains the exact site address. |
+| "LeetCode is limiting requests…" | See "Watching for LeetCode blocks". |
+| Build killed / out of memory | Add swap (step 3). |
 
-## Load limits built in
+## Settings reference (`.env`)
 
-| Protection | Default | Setting in `.env` / API |
+| Setting | Default | What it does |
 |---|---|---|
-| Profile cache | 6 hours | `CACHE_TTL_SECS` |
-| Parallel LeetCode requests | 8 | `MAX_UPSTREAM_CONCURRENCY` |
-| Max wait for a LeetCode slot, then "busy" (the browser retries up to 3×) | 15 s | `QUEUE_WAIT_SECS` |
-| Requests per visitor per minute | 30 | `RATE_LIMIT_PER_MIN` |
-| Memory caps | API 256 MB, web 512 MB | `docker-compose.yml` |
+| `MAX_UPSTREAM_CONCURRENCY` | 4 | Parallel requests to LeetCode |
+| `MIN_UPSTREAM_INTERVAL_MS` | 250 | Minimum gap between LeetCode requests (≤ 4 a second) |
+| `CACHE_TTL_SECS` | 86400 (24h) | How long a profile counts as fresh |
+| `STALE_TTL_SECS` | 604800 (7 days) | How long last-known data is kept as a fallback |
+| `BLOCK_PAUSE_SECS` / `MAX_BLOCK_PAUSE_SECS` | 900 / 7200 | Pause after a block (doubles each time, up to the max) |
+| `QUEUE_WAIT_SECS` | 15 | Max wait for a free LeetCode slot before "busy" |
+| `RATE_LIMIT_PER_MIN` | 30 | Requests per visitor per minute |
+| `UPSTREAM_USER_AGENT` | `leetwrapped.in (+https://leetwrapped.in)` | How the API identifies itself to LeetCode |

@@ -1,14 +1,17 @@
 import type { NextConfig } from "next";
 
-// All API calls go through /api/* on the same origin, proxied to the Rust service.
-// In production you can instead route /api at the CDN / reverse proxy level.
+// Two ways to reach the Rust API:
+// 1. NEXT_PUBLIC_API_URL set (e.g. Vercel): the browser calls the API directly. No rewrite.
+// 2. Not set (local dev, or Docker behind Caddy): /api/* is same-origin; in dev and in
+//    the Docker image, Next.js forwards it to API_URL.
 const API_URL = process.env.API_URL ?? "http://127.0.0.1:8080";
+const DIRECT = !!process.env.NEXT_PUBLIC_API_URL;
 
 const nextConfig: NextConfig = {
-  output: "standalone",
+  output: process.env.VERCEL ? undefined : "standalone",
   poweredByHeader: false,
   async rewrites() {
-    return [{ source: "/api/:path*", destination: `${API_URL}/api/:path*` }];
+    return DIRECT ? [] : [{ source: "/api/:path*", destination: `${API_URL}/api/:path*` }];
   },
 };
 

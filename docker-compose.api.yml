@@ -1,0 +1,46 @@
+# API-only stack, for when the frontend is hosted on Vercel.
+# Usage: docker compose -f docker-compose.api.yml up -d --build
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:-api.leetwrapped.in}
+    volumes:
+      - ./Caddyfile.api:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [api]
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    # Every setting in .env reaches the API (see DEPLOY.md "Settings reference").
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # The browser calls the API from these sites (CORS). Add your *.vercel.app URL to test previews.
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://leetwrapped.in,https://www.leetwrapped.in}
+      TRUST_PROXY: "1"
+      REAL_IP_HEADER: ${REAL_IP_HEADER:-}
+      MAX_UPSTREAM_CONCURRENCY: ${MAX_UPSTREAM_CONCURRENCY:-4}
+      UPSTREAM_USER_AGENT: ${UPSTREAM_USER_AGENT:-}
+      MOCK_MODE: ${MOCK_MODE:-0}
+      STATS_FILE: /data/stats.json
+      CACHE_FILE: /data/cache.json
+      RUST_LOG: lc_wrapped_api=info
+    volumes:
+      - api-data:/data
+    deploy:
+      resources:
+        limits: { memory: 256m }
+
+volumes:
+  api-data:
+  caddy-data:
+  caddy-config:

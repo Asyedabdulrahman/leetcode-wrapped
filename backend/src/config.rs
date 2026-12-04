@@ -6,10 +6,16 @@ pub struct Config {
     pub port: u16,
     pub upstream_url: String,
     pub cache_ttl: Duration,
+    pub stale_ttl: Duration,
+    pub cache_file: Option<PathBuf>,
     pub cache_capacity: u64,
     pub not_found_ttl: Duration,
     pub max_upstream_concurrency: usize,
     pub queue_wait: Duration,
+    pub min_upstream_interval: Duration,
+    pub block_pause: Duration,
+    pub max_block_pause: Duration,
+    pub user_agent: String,
     pub upstream_timeout: Duration,
     pub allowed_origins: Vec<String>,
     pub mock: bool,
@@ -30,11 +36,20 @@ impl Config {
             port: var("PORT", 8080),
             upstream_url: env::var("LEETCODE_GRAPHQL_URL")
                 .unwrap_or_else(|_| "https://leetcode.com/graphql".into()),
-            cache_ttl: Duration::from_secs(var("CACHE_TTL_SECS", 6 * 3600)),
+            cache_ttl: Duration::from_secs(var("CACHE_TTL_SECS", 24 * 3600)),
+            stale_ttl: Duration::from_secs(var("STALE_TTL_SECS", 7 * 24 * 3600)),
+            cache_file: env::var("CACHE_FILE").ok().filter(|s| !s.is_empty()).map(PathBuf::from),
             cache_capacity: var("CACHE_CAPACITY", 50_000),
             not_found_ttl: Duration::from_secs(var("NOT_FOUND_TTL_SECS", 600)),
-            max_upstream_concurrency: var("MAX_UPSTREAM_CONCURRENCY", 8),
+            max_upstream_concurrency: var("MAX_UPSTREAM_CONCURRENCY", 4),
             queue_wait: Duration::from_secs(var("QUEUE_WAIT_SECS", 15)),
+            min_upstream_interval: Duration::from_millis(var("MIN_UPSTREAM_INTERVAL_MS", 250)),
+            block_pause: Duration::from_secs(var("BLOCK_PAUSE_SECS", 15 * 60)),
+            max_block_pause: Duration::from_secs(var("MAX_BLOCK_PAUSE_SECS", 2 * 3600)),
+            user_agent: env::var("UPSTREAM_USER_AGENT")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "leetwrapped.in (+https://leetwrapped.in)".into()),
             upstream_timeout: Duration::from_secs(var("UPSTREAM_TIMEOUT_SECS", 10)),
             allowed_origins: origins
                 .split(',')

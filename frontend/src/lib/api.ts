@@ -1,28 +1,37 @@
 import type { SiteStats, Wrapped } from "./types";
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public code = "") {
     super(message);
   }
 }
 
+/**
+ * Where the Rust API lives. Empty = same site (/api/..., e.g. behind Caddy or the dev proxy).
+ * On Vercel set NEXT_PUBLIC_API_URL=https://api.leetwrapped.in so the browser calls the API
+ * directly and the API sees each visitor's real IP.
+ */
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/+$/, "");
+
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { signal, headers: { Accept: "application/json" } });
+    res = await fetch(API_BASE + path, { signal, headers: { Accept: "application/json" } });
   } catch (e) {
     if ((e as Error).name === "AbortError") throw e;
     throw new ApiError(0, "Can't reach the server. Check your connection and try again.");
   }
   if (!res.ok) {
     let message = "Something went wrong. Try again.";
+    let code = "";
     try {
       const body = await res.json();
       if (body?.message) message = body.message;
+      if (body?.error) code = body.error;
     } catch {
       /* non-JSON error body */
     }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, code);
   }
   return res.json() as Promise<T>;
 }

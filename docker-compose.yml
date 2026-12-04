@@ -19,13 +19,19 @@ services:
   api:
     build: ./backend
     restart: unless-stopped
+    # Every setting in .env reaches the API (see DEPLOY.md "Settings reference").
+    env_file:
+      - path: .env
+        required: false
     environment:
       ALLOWED_ORIGINS: https://${DOMAIN:-leetwrapped.in}
       TRUST_PROXY: "1"
       REAL_IP_HEADER: ${REAL_IP_HEADER:-}
       MOCK_MODE: ${MOCK_MODE:-0}
-      MAX_UPSTREAM_CONCURRENCY: ${MAX_UPSTREAM_CONCURRENCY:-8}
+      MAX_UPSTREAM_CONCURRENCY: ${MAX_UPSTREAM_CONCURRENCY:-4}
+      UPSTREAM_USER_AGENT: ${UPSTREAM_USER_AGENT:-}
       STATS_FILE: /data/stats.json
+      CACHE_FILE: /data/cache.json
       RUST_LOG: lc_wrapped_api=info
     volumes:
       - api-data:/data
