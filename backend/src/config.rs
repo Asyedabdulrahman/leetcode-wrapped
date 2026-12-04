@@ -13,8 +13,17 @@ pub struct Config {
     pub max_upstream_concurrency: usize,
     pub queue_wait: Duration,
     pub min_upstream_interval: Duration,
-    pub block_pause: Duration,
-    pub max_block_pause: Duration,
+    /// Rotating proxy settings (see proxy.rs).
+    pub proxies: Vec<String>,
+    pub proxy_include_direct: Option<bool>,
+    pub max_attempts: u32,
+    pub backoff_base: Duration,
+    pub backoff_max: Duration,
+    pub rate_limit_cooldown: Duration,
+    pub block_cooldown: Duration,
+    pub transient_cooldown: Duration,
+    pub transient_threshold: u32,
+    pub max_cooldown: Duration,
     pub user_agent: String,
     pub upstream_timeout: Duration,
     pub allowed_origins: Vec<String>,
@@ -25,11 +34,51 @@ pub struct Config {
     pub stats_file: Option<PathBuf>,
 }
 
+/// Proxies from PROXY_URLS (comma or newline separated) and PROXY_FILE (one per line).
+/// Blank lines and lines starting with # are ignored.
+fn proxy_list() -> Vec<String> {
+    let mut raw = env::var("PROXY_URLS").unwrap_or_default();
+    if let Ok(path) = env::var("PROXY_FILE") {
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                raw.push('\n');
+                raw.push_str(&text);
+            }
+            Err(e) => eprintln!("PROXY_FILE {path} could not be read: {e}"),
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for p in raw.split([',', '\n']).map(str::trim) {
+        if !p.is_empty() && !p.starts_with('#') && !out.iter().any(|x| x == p) {
+            out.push(p.to_string());
+        }
+    }
+    out
+}
+
 fn var<T: std::str::FromStr>(key: &str, default: T) -> T {
     env::var(key).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
 impl Config {
+    pub fn pool_config(&self) -> crate::proxy::PoolConfig {
+        crate::proxy::PoolConfig {
+            proxies: self.proxies.clone(),
+            include_direct: self.proxy_include_direct.unwrap_or(self.proxies.is_empty()),
+            timeout: self.upstream_timeout,
+            connect_timeout: Duration::from_secs(5),
+            user_agent: self.user_agent.clone(),
+            max_attempts: self.max_attempts,
+            backoff_base: self.backoff_base,
+            backoff_max: self.backoff_max,
+            rate_limit_cooldown: self.rate_limit_cooldown,
+            block_cooldown: self.block_cooldown,
+            transient_cooldown: self.transient_cooldown,
+            transient_threshold: self.transient_threshold,
+            max_cooldown: self.max_cooldown,
+        }
+    }
+
     pub fn from_env() -> Self {
         let origins = env::var("ALLOWED_ORIGINS").unwrap_or_else(|_| "http://localhost:3000".into());
         Self {
@@ -44,8 +93,20 @@ impl Config {
             max_upstream_concurrency: var("MAX_UPSTREAM_CONCURRENCY", 4),
             queue_wait: Duration::from_secs(var("QUEUE_WAIT_SECS", 15)),
             min_upstream_interval: Duration::from_millis(var("MIN_UPSTREAM_INTERVAL_MS", 250)),
-            block_pause: Duration::from_secs(var("BLOCK_PAUSE_SECS", 15 * 60)),
-            max_block_pause: Duration::from_secs(var("MAX_BLOCK_PAUSE_SECS", 2 * 3600)),
+            proxies: proxy_list(),
+            proxy_include_direct: match env::var("PROXY_INCLUDE_DIRECT").as_deref() {
+                Ok("1") | Ok("true") => Some(true),
+                Ok("0") | Ok("false") => Some(false),
+                _ => None, // auto: direct only when no proxies are configured
+            },
+            max_attempts: var("UPSTREAM_MAX_ATTEMPTS", 4),
+            backoff_base: Duration::from_millis(var("BACKOFF_BASE_MS", 500)),
+            backoff_max: Duration::from_millis(var("BACKOFF_MAX_MS", 8_000)),
+            rate_limit_cooldown: Duration::from_secs(var("RATE_LIMIT_COOLDOWN_SECS", 5 * 60)),
+            block_cooldown: Duration::from_secs(var("BLOCK_COOLDOWN_SECS", 30 * 60)),
+            transient_cooldown: Duration::from_secs(var("TRANSIENT_COOLDOWN_SECS", 60)),
+            transient_threshold: var("TRANSIENT_THRESHOLD", 3),
+            max_cooldown: Duration::from_secs(var("MAX_COOLDOWN_SECS", 6 * 3600)),
             user_agent: env::var("UPSTREAM_USER_AGENT")
                 .ok()
                 .filter(|s| !s.trim().is_empty())

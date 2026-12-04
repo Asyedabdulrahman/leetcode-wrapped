@@ -151,15 +151,15 @@ Restarts keep the profile cache and counters, which are saved in a Docker volume
 
 ```bash
 curl -s https://api.leetwrapped.in/api/health     # option B: https://leetwrapped.in/api/health
-docker compose -f docker-compose.api.yml logs api | grep -i "limiting us"
+docker compose -f docker-compose.api.yml logs api | grep -E "cooling down|rotating"
 ```
 
-`"upstream":{"state":"ok"}` is healthy. `"state":"paused"` means LeetCode recently answered 403/429 or a challenge page. The API then:
-- stops calling LeetCode for 15 minutes (30, 60, then up to 2 hours if it keeps happening),
+`"upstream":{"state":"ok"}` is healthy. `"degraded"` means some exits are resting. `"paused"` means every exit recently got a 429, a 403 or a challenge page. While paused, the API:
+- stops calling LeetCode until the first exit's rest ends (429: 5 min, block: 30 min, doubling on repeat),
 - keeps serving every profile it has seen in the last 7 days,
 - shows new visitors "LeetCode is limiting requests right now. Please try again in a few minutes."
 
-If it pauses often, lower `MAX_UPSTREAM_CONCURRENCY` to 2 in `.env` and restart. If it stays blocked for days, email LeetCode support about the project before trying anything else.
+If it pauses often, lower `MAX_UPSTREAM_CONCURRENCY` to 2 in `.env` and restart. To add proxies, see [PROXIES.md](PROXIES.md).
 
 ## Troubleshooting
 
@@ -178,7 +178,9 @@ If it pauses often, lower `MAX_UPSTREAM_CONCURRENCY` to 2 in `.env` and restart.
 | `MIN_UPSTREAM_INTERVAL_MS` | 250 | Minimum gap between LeetCode requests (≤ 4 a second) |
 | `CACHE_TTL_SECS` | 86400 (24h) | How long a profile counts as fresh |
 | `STALE_TTL_SECS` | 604800 (7 days) | How long last-known data is kept as a fallback |
-| `BLOCK_PAUSE_SECS` / `MAX_BLOCK_PAUSE_SECS` | 900 / 7200 | Pause after a block (doubles each time, up to the max) |
+| `PROXY_URLS` / `PROXY_FILE` | none | Proxies to rotate through (see PROXIES.md) |
+| `RATE_LIMIT_COOLDOWN_SECS` / `BLOCK_COOLDOWN_SECS` / `MAX_COOLDOWN_SECS` | 300 / 1800 / 21600 | Rest for an exit after a 429 / a block (doubles on repeat, up to the max) |
+| `UPSTREAM_MAX_ATTEMPTS` | 4 | Exits tried per request |
 | `QUEUE_WAIT_SECS` | 15 | Max wait for a free LeetCode slot before "busy" |
 | `RATE_LIMIT_PER_MIN` | 30 | Requests per visitor per minute |
 | `UPSTREAM_USER_AGENT` | `leetwrapped.in (+https://leetwrapped.in)` | How the API identifies itself to LeetCode |

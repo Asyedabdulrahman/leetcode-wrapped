@@ -4,3 +4,4 @@ frontend/.next/
 .env
 *.log
 stats.json
+proxies.txt

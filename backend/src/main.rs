@@ -3,6 +3,7 @@ mod config;
 mod error;
 mod leetcode;
 mod mock;
+mod proxy;
 mod stats;
 mod store;
 
@@ -233,7 +234,7 @@ async fn health(State(s): State<AppState>) -> impl IntoResponse {
     Json(json!({
         "ok": true,
         "mock": s.cfg.mock,
-        "upstream": s.client.breaker.status(),
+        "upstream": s.client.pool.status(),
         "cache": { "fresh": s.store.fresh.entry_count(), "known": s.store.stale.entry_count() },
     }))
 }

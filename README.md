@@ -50,7 +50,7 @@ Tests: `cd backend && cargo test`
 
 - **One upstream call per user per 24h.** moka cache with `try_get_with`: 100 people opening the same profile at once share one LeetCode request. The cache is saved to disk, so restarts don't refetch.
 - **Upstream protection.** At most `MAX_UPSTREAM_CONCURRENCY` (default 4) requests to LeetCode at a time, at least 250 ms apart. Retries with backoff on timeouts and 5xx.
-- **Circuit breaker.** A 403, 429 or challenge page pauses all LeetCode calls (15 min, doubling up to 2h). Meanwhile, profiles seen in the last 7 days are still served, and new visitors get a clear "try again later" message. See [ARCHITECTURE.md](ARCHITECTURE.md#3-how-it-avoids-getting-blocked-and-what-happens-if-it-is).
+- **Rotating proxy pool.** Requests go out through your proxies (or the server's own IP). A 429, 403 or challenge page rests that exit (doubling on repeat), and the request retries on the next one with exponential backoff. When every exit is resting, profiles seen in the last 7 days are still served, and new visitors get a clear "try again later" message. See [PROXIES.md](PROXIES.md). See [ARCHITECTURE.md](ARCHITECTURE.md#3-how-it-avoids-getting-blocked-and-what-happens-if-it-is).
 - **No long hangs in a spike.** A request waits at most `QUEUE_WAIT_SECS` (15s) for a LeetCode slot, then gets a fast 503 "busy". The browser retries quietly up to 3 times.
 - **Abuse protection.** Per-IP limit (default 30/min) on wrapped/compare. Strict username and year validation.
 - **Never crashes on bad data.** All LeetCode fields are optional/defaulted. A malformed calendar becomes an empty year.
@@ -70,7 +70,9 @@ Tests: `cd backend && cargo test`
 | `NOT_FOUND_TTL_SECS` | 600 |
 | `MAX_UPSTREAM_CONCURRENCY` | 4 |
 | `MIN_UPSTREAM_INTERVAL_MS` | 250 |
-| `BLOCK_PAUSE_SECS` / `MAX_BLOCK_PAUSE_SECS` | 900 / 7200 |
+| `PROXY_URLS` / `PROXY_FILE` / `PROXY_INCLUDE_DIRECT` | none / none / auto (see [PROXIES.md](PROXIES.md)) |
+| `UPSTREAM_MAX_ATTEMPTS` / `BACKOFF_BASE_MS` / `BACKOFF_MAX_MS` | 4 / 500 / 8000 |
+| `RATE_LIMIT_COOLDOWN_SECS` / `BLOCK_COOLDOWN_SECS` / `TRANSIENT_COOLDOWN_SECS` / `MAX_COOLDOWN_SECS` | 300 / 1800 / 60 / 21600 |
 | `UPSTREAM_USER_AGENT` | `leetwrapped.in (+https://leetwrapped.in)` |
 | `QUEUE_WAIT_SECS` | 15 |
 | `UPSTREAM_TIMEOUT_SECS` | 10 |

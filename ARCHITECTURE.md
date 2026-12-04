@@ -51,7 +51,7 @@ sequenceDiagram
             API->>Fresh: store
             API->>Stale: store
         else 403 / 429 / challenge page
-            API->>API: pause ALL LeetCode calls 15 min (doubles if it repeats)
+            API->>API: rest that exit (429: 5 min, block: 30 min, doubling), retry on the next exit
         end
         opt the fetch failed
             API->>Stale: have alice from the last 7 days?
@@ -83,19 +83,23 @@ All requests come from **one server IP**, and LeetCode's API is unofficial, with
 
 For 2,000 users a day that's about 2,000 LeetCode requests a day in total, roughly one every 40 seconds on average.
 
-**When LeetCode pushes back** (circuit breaker, `backend/src/leetcode.rs`):
+**When LeetCode pushes back** (proxy pool, `backend/src/proxy.rs`, details in [PROXIES.md](PROXIES.md)):
+
+Every LeetCode request goes out through an **exit**: one of your configured proxies, or the server's own connection (`direct`, the default when no proxies are set). Each exit's health is tracked separately.
 
 | LeetCode answers | The API does |
 |---|---|
-| 403 / 429 / HTML challenge page | Stops **all** calls to LeetCode for 15 min. If it happens again right after, 30 min, then 60, up to 2 h. One success resets it |
-| Timeouts / 5xx | Retries up to 3 times with backoff (these are LeetCode hiccups, not blocks) |
+| 429 | Rests that exit 5 min (or `Retry-After` if longer), doubling on repeat; retries on the next exit |
+| 403 / 407 / challenge or captcha page | Rests that exit 30 min, doubling on repeat; retries on the next exit |
+| Timeouts / resets / 5xx | Retries on the next exit with backoff; rests the exit 60 s after 3 in a row |
+| Other 4xx | No retry: the request itself is wrong |
 
-While paused:
+Retries wait about 0.5s, 1s, 2s… (randomised) and try up to 4 exits. When **every** exit is resting:
 - Everyone seen in the last 7 days still gets their wrapped (from the last-known cache).
 - New visitors see "LeetCode is limiting requests right now. Please try again in a few minutes."
-- `/api/health` shows `"upstream":{"state":"paused", ...}` and the log has an `ERROR` line, so you know.
+- `/api/health` shows `"upstream":{"state":"paused", ...}` with each exit's status, and the log shows warnings.
 
-There is deliberately **no IP rotation or proxy pool**. Working around a block breaks LeetCode's terms and risks a permanent ban or takedown. If blocks keep happening: lower `MAX_UPSTREAM_CONCURRENCY`, then contact LeetCode.
+Rotating proxies is optional and breaks LeetCode's terms of service; see the note in PROXIES.md. The global limits (4 in flight, ≥250 ms apart) hold however many proxies you add, so rotation never raises the load on LeetCode.
 
 ## 4. All the protection layers
 
@@ -110,7 +114,7 @@ There is deliberately **no IP rotation or proxy pool**. Working around a block b
 | Not-found cache | Typos hitting LeetCode | 10 min |
 | Slot limit + pacing | Bursts that trigger blocks | 4 slots, 250 ms gap |
 | Queue timeout | Minute-long hangs in a spike | 15s, then "busy"; the browser retries 3× |
-| Circuit breaker | Hammering LeetCode after it says stop | 15 min → 2 h |
+| Proxy pool with per-exit cooldowns | Hammering a blocked/limited IP; one bad exit failing a request | 429: 5 min, block: 30 min, doubling to 6 h; up to 4 exits per request |
 | Defensive parsing | LeetCode changing fields | Missing fields → empty values, never a crash |
 | Memory caps | A container starving the server | API 256 MB |
 
@@ -131,7 +135,8 @@ Add Redis only if you run more than one API server. Add Postgres only for accoun
 backend/src/
   main.rs       Routes, request flow (fresh → fetch → last-known fallback), per-IP limit,
                 visitor IP, startup (load cache) and shutdown (save cache + stats)
-  leetcode.rs   GraphQL query, response types, slots, pacing, retries, circuit breaker
+  leetcode.rs   GraphQL query, response types, global slots and pacing
+  proxy.rs      Rotating proxy pool: block detection, per-exit cooldowns, backoff, retries
   store.rs      Fresh (24h) + last-known (7d) caches, expiry by real age, disk save/load
   compute.rs    Raw data → year stats: streak, best month/day, heatmap, languages,
                 topics, contest summary, power level
@@ -180,7 +185,8 @@ DEPLOY.md                                Step-by-step guide
 | Item | Status |
 |---|---|
 | API: fetch, compute, caches, limits, compare, stats, mock mode | ✅ 13 unit tests pass |
-| Circuit breaker, last-known fallback, disk cache | ✅ Unit tests + end-to-end against a fake LeetCode returning 429: cached user still served, new user told to wait, **zero** requests to LeetCode while paused, cache saved on shutdown |
+| Proxy pool (rotation, cooldowns, backoff, redaction) | ✅ 7 unit tests + end-to-end with 4 fake proxies (429 / captcha / reset / healthy): rotated to the healthy one, correct cooldowns, `paused` when all refused, password never logged |
+| Last-known fallback, disk cache | ✅ Unit tests + end-to-end against a fake LeetCode returning 429: cached user still served, new user told to wait, **zero** requests to LeetCode while paused, cache saved on shutdown |
 | Load (mock data) | ✅ 5,000 distinct users in 0.46s; 20,000 cached requests in 0.74s; ~34 MB RAM |
 | Website: landing, story, 4 card styles, PNG 1080×1920, share, compare, demo | ✅ Checked in screenshots on mobile and desktop |
 | Vercel mode (`NEXT_PUBLIC_API_URL`) | ✅ Builds; API address baked in |

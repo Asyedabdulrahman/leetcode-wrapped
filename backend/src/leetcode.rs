@@ -1,16 +1,17 @@
-//! LeetCode GraphQL client: raw response types, a concurrency cap, request pacing,
-//! retries, and a circuit breaker that backs off when LeetCode says "slow down".
+//! LeetCode GraphQL client: raw response types, a global concurrency cap and request
+//! pacing, with every request sent through the rotating proxy pool (proxy.rs).
 
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::Semaphore;
 
-use crate::{config::Config, error::FetchError};
+use crate::{
+    config::Config,
+    error::FetchError,
+    proxy::{PoolError, ProxyPool},
+};
 
 const QUERY: &str = r#"
 query wrapped($username: String!, $year: Int) {
@@ -158,120 +159,32 @@ pub struct ContestInfo {
     pub start_time: i64,
 }
 
-// ---------- circuit breaker ----------
-
-/// Stops all calls to LeetCode for a while when it signals "slow down"
-/// (HTTP 403/429 or a challenge page instead of JSON). Each block in a row doubles
-/// the pause, up to a maximum; one successful call resets it. While paused, the API
-/// keeps serving cached profiles and tells new visitors to come back later.
-pub struct Breaker {
-    state: Mutex<BreakerState>,
-    base: Duration,
-    max: Duration,
-}
-
-#[derive(Default)]
-struct BreakerState {
-    open_until: Option<Instant>,
-    strikes: u32,
-    total_blocks: u64,
-    last_reason: Option<String>,
-}
-
-impl Breaker {
-    pub fn new(base: Duration, max: Duration) -> Self {
-        Self { state: Mutex::default(), base, max }
-    }
-
-    /// Ok if calls are allowed, otherwise the seconds left in the pause.
-    pub fn check(&self) -> Result<(), u64> {
-        let st = self.state.lock().unwrap();
-        match st.open_until {
-            Some(t) if t > Instant::now() => Err(t.duration_since(Instant::now()).as_secs().max(1)),
-            _ => Ok(()),
-        }
-    }
-
-    pub fn trip(&self, reason: String) -> u64 {
-        let mut st = self.state.lock().unwrap();
-        // Several in-flight requests can fail together; count that as one block.
-        if let Some(t) = st.open_until {
-            if t > Instant::now() {
-                return t.duration_since(Instant::now()).as_secs().max(1);
-            }
-        }
-        st.strikes += 1;
-        st.total_blocks += 1;
-        let factor = 2u32.saturating_pow(st.strikes.saturating_sub(1).min(16));
-        let pause = self.base.saturating_mul(factor).min(self.max);
-        st.open_until = Some(Instant::now() + pause);
-        tracing::error!(
-            reason = %reason,
-            pause_secs = pause.as_secs(),
-            strikes = st.strikes,
-            "LeetCode is limiting us; pausing upstream calls (cached profiles are still served)"
-        );
-        st.last_reason = Some(reason);
-        pause.as_secs()
-    }
-
-    pub fn success(&self) {
-        let mut st = self.state.lock().unwrap();
-        if st.strikes > 0 {
-            tracing::info!("LeetCode calls are working again");
-        }
-        st.strikes = 0;
-        st.open_until = None;
-    }
-
-    pub fn status(&self) -> serde_json::Value {
-        let st = self.state.lock().unwrap();
-        let paused_for = st
-            .open_until
-            .filter(|t| *t > Instant::now())
-            .map(|t| t.duration_since(Instant::now()).as_secs());
-        json!({
-            "state": if paused_for.is_some() { "paused" } else { "ok" },
-            "pausedForSecs": paused_for,
-            "strikes": st.strikes,
-            "totalBlocks": st.total_blocks,
-            "lastReason": st.last_reason,
-        })
-    }
-}
-
 // ---------- client ----------
 
+/// Talks to LeetCode through the rotating [`ProxyPool`]. On top of the pool's per-exit
+/// health and retries, it keeps two global limits that hold however many exits you have:
+/// at most `max_upstream_concurrency` requests in flight, at least `min_interval` apart.
 #[derive(Clone)]
 pub struct LeetCodeClient {
-    http: reqwest::Client,
     url: String,
     permits: Arc<Semaphore>,
     queue_wait: Duration,
     /// Earliest moment the next request may start (spaces requests out evenly).
     next_slot: Arc<tokio::sync::Mutex<tokio::time::Instant>>,
     min_interval: Duration,
-    pub breaker: Arc<Breaker>,
+    pub pool: Arc<ProxyPool>,
 }
 
 impl LeetCodeClient {
     pub fn new(cfg: &Config) -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(cfg.upstream_timeout)
-            .connect_timeout(Duration::from_secs(5))
-            .pool_max_idle_per_host(cfg.max_upstream_concurrency)
-            .user_agent(cfg.user_agent.clone())
-            .gzip(true)
-            .build()
-            .expect("http client");
+        let pool = ProxyPool::new(cfg.pool_config()).expect("proxy pool");
         Self {
-            http,
             url: cfg.upstream_url.clone(),
             permits: Arc::new(Semaphore::new(cfg.max_upstream_concurrency.max(1))),
             queue_wait: cfg.queue_wait,
             next_slot: Arc::new(tokio::sync::Mutex::new(tokio::time::Instant::now())),
             min_interval: cfg.min_upstream_interval,
-            breaker: Arc::new(Breaker::new(cfg.block_pause, cfg.max_block_pause)),
+            pool: Arc::new(pool),
         }
     }
 
@@ -286,78 +199,46 @@ impl LeetCodeClient {
     }
 
     /// Fetch a profile.
-    /// - Fails fast with `Paused` while LeetCode has told us to slow down.
-    /// - Waits at most `queue_wait` for a free slot, then fails with `Busy`.
-    /// - Retries network errors and 5xx with backoff, but never retries a 403/429:
-    ///   that trips the breaker instead of hammering LeetCode.
+    /// - `Paused` right away when every exit is cooling down (callers serve cached data).
+    /// - `Busy` after waiting `queue_wait` for a free slot.
+    /// - Otherwise the pool rotates exits and retries with backoff (see proxy.rs).
     pub async fn fetch(&self, username: &str, year: i32) -> Result<RawProfile, FetchError> {
-        self.breaker.check().map_err(FetchError::Paused)?;
+        if let Some(secs) = self.pool.all_cooling() {
+            return Err(FetchError::Paused(secs));
+        }
         let _permit = match tokio::time::timeout(self.queue_wait, self.permits.acquire()).await {
             Ok(Ok(p)) => p,
             Ok(Err(_)) => return Err(FetchError::Upstream("shutting down".into())),
             Err(_) => return Err(FetchError::Busy),
         };
+        self.pace().await;
 
         let body = json!({ "query": QUERY, "variables": { "username": username, "year": year } });
-        let mut last_err = String::new();
-
-        for attempt in 0..3u32 {
-            if attempt > 0 {
-                tokio::time::sleep(Duration::from_millis(500 * 2u64.pow(attempt - 1))).await;
-            }
-            // The breaker may have tripped while we were queued or backing off.
-            self.breaker.check().map_err(FetchError::Paused)?;
-            self.pace().await;
-
-            let res = self
-                .http
-                .post(&self.url)
-                .header("Referer", "https://leetcode.com")
-                .header("Content-Type", "application/json")
-                .json(&body)
-                .send()
-                .await;
-
-            let resp = match res {
-                Ok(r) => r,
-                Err(e) => {
-                    last_err = e.to_string();
-                    continue;
+        let resp = self
+            .pool
+            .execute(|client| {
+                client
+                    .post(&self.url)
+                    .header("Referer", "https://leetcode.com")
+                    .header("Content-Type", "application/json")
+                    .json(&body)
+            })
+            .await
+            .map_err(|e| match e {
+                PoolError::AllCoolingDown(secs) => FetchError::Paused(secs),
+                // Ran out of attempts and now nothing is usable: treat as paused.
+                PoolError::Exhausted { .. } if self.pool.all_cooling().is_some() => {
+                    FetchError::Paused(self.pool.all_cooling().unwrap_or(60))
                 }
-            };
+                other => FetchError::Upstream(other.to_string()),
+            })?;
 
-            let status = resp.status();
-            if status.as_u16() == 403 || status.as_u16() == 429 {
-                let secs = self.breaker.trip(format!("HTTP {status}"));
-                return Err(FetchError::Paused(secs));
-            }
-            if status.is_server_error() {
-                last_err = format!("status {status}");
-                continue;
-            }
-            if !status.is_success() {
-                return Err(FetchError::Upstream(format!("status {status}")));
-            }
-
-            let is_json = resp
-                .headers()
-                .get(reqwest::header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
-                .is_some_and(|v| v.contains("json"));
-            if !is_json {
-                // An HTML page with a 200 is a bot challenge, not data.
-                let secs = self.breaker.trip("challenge page instead of JSON".into());
-                return Err(FetchError::Paused(secs));
-            }
-
-            let parsed: GqlResponse = resp
-                .json()
-                .await
-                .map_err(|e| FetchError::Upstream(format!("decode: {e}")))?;
-            self.breaker.success();
-            return interpret(parsed);
+        if resp.attempts > 1 {
+            tracing::info!(via = %resp.via, attempts = resp.attempts, "LeetCode request succeeded after rotating");
         }
-        Err(FetchError::Upstream(last_err))
+        let parsed: GqlResponse =
+            serde_json::from_slice(&resp.body).map_err(|e| FetchError::Upstream(format!("decode: {e}")))?;
+        interpret(parsed)
     }
 }
 
@@ -391,27 +272,6 @@ mod tests {
         let t0 = std::time::Instant::now();
         assert!(matches!(client.fetch("someone", 2026).await, Err(FetchError::Busy)));
         assert!(t0.elapsed() < Duration::from_secs(1));
-    }
-
-    #[test]
-    fn breaker_pauses_and_escalates() {
-        let b = Breaker::new(Duration::from_secs(60), Duration::from_secs(150));
-        assert!(b.check().is_ok());
-        let first = b.trip("HTTP 429".into());
-        assert!((59..=60).contains(&first));
-        assert!(b.check().is_err());
-        // A second failure while already paused doesn't stack.
-        assert_eq!(b.trip("HTTP 429".into()) <= 60, true);
-        // Force the pause to end, then block again: pause doubles (capped at max).
-        b.state.lock().unwrap().open_until = Some(Instant::now());
-        assert!(b.check().is_ok());
-        let second = b.trip("HTTP 403".into());
-        assert!((119..=120).contains(&second));
-        b.state.lock().unwrap().open_until = Some(Instant::now());
-        assert!((149..=150).contains(&b.trip("again".into())));
-        b.success();
-        assert!(b.check().is_ok());
-        assert_eq!(b.status()["strikes"], 0);
     }
 
     #[test]
