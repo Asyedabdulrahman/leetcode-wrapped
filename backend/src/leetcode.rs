@@ -162,6 +162,7 @@ pub struct LeetCodeClient {
     http: reqwest::Client,
     url: String,
     permits: Arc<Semaphore>,
+    queue_wait: Duration,
 }
 
 impl LeetCodeClient {
@@ -178,16 +179,19 @@ impl LeetCodeClient {
             http,
             url: cfg.upstream_url.clone(),
             permits: Arc::new(Semaphore::new(cfg.max_upstream_concurrency.max(1))),
+            queue_wait: cfg.queue_wait,
         }
     }
 
     /// Fetch a profile, retrying transient failures (timeouts, 429, 5xx) with backoff.
+    /// Waits at most `queue_wait` for a free upstream slot, then fails fast with `Busy`
+    /// so a traffic spike turns into quick "try again" answers, not minute-long hangs.
     pub async fn fetch(&self, username: &str, year: i32) -> Result<RawProfile, FetchError> {
-        let _permit = self
-            .permits
-            .acquire()
-            .await
-            .map_err(|_| FetchError::Upstream("shutting down".into()))?;
+        let _permit = match tokio::time::timeout(self.queue_wait, self.permits.acquire()).await {
+            Ok(Ok(p)) => p,
+            Ok(Err(_)) => return Err(FetchError::Upstream("shutting down".into())),
+            Err(_) => return Err(FetchError::Busy),
+        };
 
         let body = json!({ "query": QUERY, "variables": { "username": username, "year": year } });
         let mut last_err = String::new();
@@ -249,6 +253,19 @@ fn interpret(resp: GqlResponse) -> Result<RawProfile, FetchError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn full_queue_fails_fast_with_busy() {
+        let mut cfg = Config::from_env();
+        cfg.max_upstream_concurrency = 1;
+        cfg.queue_wait = Duration::from_millis(50);
+        cfg.upstream_url = "http://127.0.0.1:9/never".into();
+        let client = LeetCodeClient::new(&cfg);
+        let _held = client.permits.clone().acquire_owned().await.unwrap(); // every slot busy
+        let t0 = std::time::Instant::now();
+        assert!(matches!(client.fetch("someone", 2026).await, Err(FetchError::Busy)));
+        assert!(t0.elapsed() < Duration::from_secs(1));
+    }
 
     #[test]
     fn missing_user_is_not_found() {

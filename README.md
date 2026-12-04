@@ -2,6 +2,8 @@
 
 Type a LeetCode username and get the year replayed as a story (submissions, streaks, contests, languages, topics), then a shareable 1080×1920 card in four styles. Includes a head-to-head compare.
 
+How it works, request flow and design decisions: **[ARCHITECTURE.md](ARCHITECTURE.md)**. Going live: **[DEPLOY.md](DEPLOY.md)**.
+
 ```
 frontend/   Next.js 15 + Tailwind 4 + Framer Motion   (pages, story, cards, PNG export)
 backend/    Rust (axum + tokio + moka)                (LeetCode fetch, stats, cache, rate limits)
@@ -19,6 +21,8 @@ cd frontend
 npm install
 npm run dev                               # http://localhost:3000  (proxies /api → :8080)
 ```
+
+On Windows PowerShell, run each command on its own line (`&&` isn't supported), and set mock mode with `$env:MOCK_MODE="1"`.
 
 Drop `MOCK_MODE=1` to use real LeetCode data. In mock mode, any username starting with `missing` returns "not found", for testing the error screen.
 
@@ -45,7 +49,8 @@ Tests: `cd backend && cargo test`
 ### How it stays robust and cheap
 
 - **One upstream call per user per 6h.** moka cache with `try_get_with`: 100 people opening the same profile at once share one LeetCode request.
-- **Upstream protection.** At most `MAX_UPSTREAM_CONCURRENCY` (default 4) requests to LeetCode at a time. Retries with backoff on timeouts, 429 and 5xx. 10s timeout.
+- **Upstream protection.** At most `MAX_UPSTREAM_CONCURRENCY` (default 8) requests to LeetCode at a time. Retries with backoff on timeouts, 429 and 5xx. 10s timeout.
+- **No long hangs in a spike.** A request waits at most `QUEUE_WAIT_SECS` (15s) for a LeetCode slot, then gets a fast 503 "busy". The browser retries quietly up to 3 times.
 - **Abuse protection.** Per-IP limit (default 30/min) on wrapped/compare. Strict username and year validation.
 - **Never crashes on bad data.** All LeetCode fields are optional/defaulted. A malformed calendar becomes an empty year.
 - **Graceful shutdown.** Stats are saved atomically (temp file + rename) every 60s and on SIGTERM.
@@ -61,23 +66,24 @@ Tests: `cd backend && cargo test`
 | `ALLOWED_ORIGINS` | `http://localhost:3000` (comma-separated; only needed if the browser calls the API directly) |
 | `CACHE_TTL_SECS` / `CACHE_CAPACITY` | 21600 / 50000 |
 | `NOT_FOUND_TTL_SECS` | 600 |
-| `MAX_UPSTREAM_CONCURRENCY` | 4 |
+| `MAX_UPSTREAM_CONCURRENCY` | 8 |
+| `QUEUE_WAIT_SECS` | 15 |
 | `UPSTREAM_TIMEOUT_SECS` | 10 |
 | `RATE_LIMIT_PER_MIN` | 30 |
-| `TRUST_PROXY` | off. Turn on behind a reverse proxy/CDN so the per-IP limit uses `X-Forwarded-For` |
+| `TRUST_PROXY` | off. Turn on behind a reverse proxy, so the per-IP limit uses the last `X-Forwarded-For` hop (on in `docker-compose.yml`) |
+| `REAL_IP_HEADER` | unset. Set to `cf-connecting-ip` when Cloudflare's proxy is on |
 | `STATS_FILE` | unset (counters kept in memory only) |
 
-Frontend: `API_URL` (rewrite target, fixed at build time), `NEXT_PUBLIC_SITE_NAME` (card footer).
+Frontend: `API_URL` (rewrite target used in local dev, fixed at build time), `NEXT_PUBLIC_SITE_NAME` (card footer), `NEXT_PUBLIC_SITE_URL` (link previews).
 
 ## Deploy
 
+See **[DEPLOY.md](DEPLOY.md)** for step-by-step instructions for leetwrapped.in on one small server.
+
 ```bash
-docker compose up --build -d     # web on :3000, api internal, stats in a volume
+cp .env.example .env            # set DOMAIN
+docker compose up -d --build    # Caddy (HTTPS on 80/443) + Next.js + Rust API
 ```
-
-Cheapest setup for ~5,000 users: a single small VPS (1 vCPU / 1 GB) running this compose file behind Caddy or Cloudflare for HTTPS. The API image is a ~15 MB distroless binary capped at 128 MB RAM.
-
-Alternatively, put the frontend on Vercel and the API on Fly.io/Railway. Set `API_URL` to the API's URL when building the frontend.
 
 Run **one** API instance. The cache, counters and rate limits are in memory. To scale out later, move them to Redis.
 

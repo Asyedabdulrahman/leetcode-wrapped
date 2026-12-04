@@ -1,27 +1,52 @@
+# Production stack: Caddy (HTTPS) -> Next.js (pages) + Rust API.
+# Settings come from .env (copy .env.example to .env).
 services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-leetwrapped.in}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [web, api]
+
   api:
     build: ./backend
     restart: unless-stopped
     environment:
-      ALLOWED_ORIGINS: http://localhost:3000
+      ALLOWED_ORIGINS: https://${DOMAIN:-leetwrapped.in}
+      TRUST_PROXY: "1"
+      REAL_IP_HEADER: ${REAL_IP_HEADER:-}
       MOCK_MODE: ${MOCK_MODE:-0}
+      MAX_UPSTREAM_CONCURRENCY: ${MAX_UPSTREAM_CONCURRENCY:-8}
       STATS_FILE: /data/stats.json
       RUST_LOG: lc_wrapped_api=info
     volumes:
       - api-data:/data
     deploy:
       resources:
-        limits: { memory: 128m }
+        limits: { memory: 256m }
 
   web:
     build:
       context: ./frontend
       args:
         API_URL: http://api:8080
+        NEXT_PUBLIC_SITE_NAME: ${DOMAIN:-leetwrapped.in}
+        NEXT_PUBLIC_SITE_URL: https://${DOMAIN:-leetwrapped.in}
     restart: unless-stopped
-    ports:
-      - "3000:3000"
     depends_on: [api]
+    deploy:
+      resources:
+        limits: { memory: 512m }
 
 volumes:
   api-data:
+  caddy-data:
+  caddy-config:

@@ -130,14 +130,21 @@ async fn shutdown_signal() {
 
 // ---------- helpers ----------
 
+/// The visitor's IP, for rate limiting and the "unwrapping now" count.
+/// Behind a proxy (TRUST_PROXY=1) the TCP peer is the proxy, so read the header it sets:
+/// REAL_IP_HEADER if configured (e.g. cf-connecting-ip behind Cloudflare), otherwise the
+/// last X-Forwarded-For entry, which is the one our own proxy (Caddy) appended.
 fn client_ip(cfg: &Config, headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
     if cfg.trust_proxy {
-        if let Some(ip) = headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-            .and_then(|v| v.trim().parse().ok())
-        {
+        let from_header = |name: &str, last: bool| -> Option<IpAddr> {
+            let v = headers.get(name)?.to_str().ok()?;
+            let part = if last { v.rsplit(',').next() } else { v.split(',').next() }?;
+            part.trim().parse().ok()
+        };
+        if let Some(ip) = cfg.real_ip_header.as_deref().and_then(|h| from_header(h, false)) {
+            return ip;
+        }
+        if let Some(ip) = from_header("x-forwarded-for", true) {
             return ip;
         }
     }
@@ -272,6 +279,25 @@ mod tests {
         assert!(validate_username("a b").is_err());
         assert!(validate_username("x/../y").is_err());
         assert!(validate_username(&"a".repeat(41)).is_err());
+    }
+
+    #[test]
+    fn client_ip_behind_proxy() {
+        let peer: SocketAddr = "10.0.0.2:5000".parse().unwrap();
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", "6.6.6.6, 1.2.3.4".parse().unwrap());
+        h.insert("cf-connecting-ip", "9.9.9.9".parse().unwrap());
+        let mut cfg = Config::from_env();
+
+        cfg.trust_proxy = false; // direct: never trust headers
+        cfg.real_ip_header = None;
+        assert_eq!(client_ip(&cfg, &h, peer).to_string(), "10.0.0.2");
+
+        cfg.trust_proxy = true; // behind Caddy: last X-Forwarded-For hop, not the spoofable first
+        assert_eq!(client_ip(&cfg, &h, peer).to_string(), "1.2.3.4");
+
+        cfg.real_ip_header = Some("cf-connecting-ip".into()); // behind Cloudflare
+        assert_eq!(client_ip(&cfg, &h, peer).to_string(), "9.9.9.9");
     }
 
     #[test]

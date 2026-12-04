@@ -1,6 +1,6 @@
 import type { Wrapped } from "./types";
 
-export const SITE_NAME = process.env.NEXT_PUBLIC_SITE_NAME ?? "leetwrapped.dev";
+export const SITE_NAME = process.env.NEXT_PUBLIC_SITE_NAME ?? "leetwrapped.in";
 
 export const num = (n: number) => n.toLocaleString("en-US");
 

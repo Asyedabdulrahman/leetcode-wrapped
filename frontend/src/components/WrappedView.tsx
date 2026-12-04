@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, fetchWrapped } from "@/lib/api";
 import type { Wrapped } from "@/lib/types";
 import { StoryViewer } from "./StoryViewer";
@@ -18,26 +18,45 @@ export function WrappedView({ username, year, demo }: { username: string; year?:
   const [phase, setPhase] = useState<"story" | "card">("story");
   const [attempt, setAttempt] = useState(0);
   const [shareUrl, setShareUrl] = useState("");
+  const [busyNote, setBusyNote] = useState<string | null>(null);
+  const busyRetries = useRef(0);
 
   useEffect(() => setShareUrl(window.location.href.split("#")[0]), []);
 
   useEffect(() => {
     if (demo) return;
     const ctrl = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     setState({ kind: "loading" });
     fetchWrapped(username, year, ctrl.signal)
-      .then((w) => setState({ kind: "ready", w }))
+      .then((w) => {
+        busyRetries.current = 0;
+        setBusyNote(null);
+        setState({ kind: "ready", w });
+      })
       .catch((e) => {
         if ((e as Error).name === "AbortError") return;
         const err = e instanceof ApiError ? e : new ApiError(0, "Something went wrong.");
+        // Server is busy (503): wait and retry quietly, up to 3 times.
+        if (err.status === 503 && busyRetries.current < 3) {
+          busyRetries.current += 1;
+          setBusyNote("Lots of people are unwrapping right now. Hang tight…");
+          timer = setTimeout(() => setAttempt((a) => a + 1), 5000 * busyRetries.current);
+          return;
+        }
+        busyRetries.current = 0;
+        setBusyNote(null);
         setState({ kind: "error", status: err.status, message: err.message });
       });
-    return () => ctrl.abort();
+    return () => {
+      ctrl.abort();
+      if (timer) clearTimeout(timer);
+    };
   }, [username, year, demo, attempt]);
 
   const done = useCallback(() => setPhase("card"), []);
 
-  if (state.kind === "loading") return <Loading year={year ?? new Date().getFullYear()} username={username} />;
+  if (state.kind === "loading") return <Loading year={year ?? new Date().getFullYear()} username={username} note={busyNote} />;
   if (state.kind === "error") return <ErrorView {...state} retry={() => setAttempt((a) => a + 1)} />;
 
   const w = state.w;
@@ -66,7 +85,7 @@ export function WrappedView({ username, year, demo }: { username: string; year?:
   );
 }
 
-function Loading({ year, username }: { year: number; username: string }) {
+function Loading({ year, username, note }: { year: number; username: string; note: string | null }) {
   return (
     <main className="fixed inset-0 bg-ink text-white grid place-items-center px-6" aria-busy>
       <div className="text-center">
@@ -77,6 +96,7 @@ function Loading({ year, username }: { year: number; username: string }) {
         </div>
         <p className="font-display text-4xl sm:text-5xl">Crunching your {year}…</p>
         <p className="font-mono mt-4 text-white/60">@{username}</p>
+        {note && <p className="mt-6 text-lime">{note}</p>}
       </div>
     </main>
   );

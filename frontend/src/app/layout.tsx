@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://leetwrapped.in"),
   title: "LeetCode Wrapped — your year in code",
   description:
     "Type a LeetCode username. We replay your year as a story: submissions, streaks, contests, languages. Then you get a card to share.",
