@@ -6,6 +6,8 @@ import { HEAT_LIME, Heatmap } from "./Heatmap";
 import { useCountUp } from "@/hooks/useCountUp";
 import { LANG_COLORS, compact, num, rankLabel } from "@/lib/format";
 import { INSTRUCTORS } from "@/lib/instructors";
+import { SPONSOR } from "@/lib/sponsor";
+import { SponsorSlide } from "./SponsorSlide";
 import type { Wrapped } from "@/lib/types";
 
 const SLIDE_MS = 5200;
@@ -18,11 +20,27 @@ const INTRO_GRID = [
 ];
 const MONTH_SHORT = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 
+interface SlideCtx {
+  /** 0..1 through this slide's time. */
+  progress: number;
+  back: () => void;
+}
+
 interface Slide {
   key: string;
   bg: string;
   fg: string;
-  render: (active: boolean) => React.ReactNode;
+  render: (active: boolean, ctx: SlideCtx) => React.ReactNode;
+  /** How long it stays (default SLIDE_MS). */
+  ms?: number;
+  /** "Next" is blocked for this long. */
+  lockMs?: number;
+  /** Renders its own full-height layout (no centering, no staggered reveal). */
+  full?: boolean;
+  /** Has its own buttons, so taps don't navigate. */
+  interactive?: boolean;
+  /** Forces how the following slide arrives (and where its sticker sits). */
+  nextEntry?: Entry;
 }
 
 /** Side padding of a slide (px-7 on each side). */
@@ -189,7 +207,7 @@ function buildSlides(
       ),
     },
     {
-      key: "instructor", bg: "#f4f1ea", fg: "#0d0d0d",
+      key: "instructor", bg: "#f4f1ea", fg: "#0d0d0d", interactive: true,
       render: () => (
         <InstructorSlide selected={instructor} onSelect={onPickInstructor} onSkip={onSkipInstructor} />
       ),
@@ -316,6 +334,15 @@ function buildSlides(
     });
   }
 
+  if (SPONSOR.url) {
+    slides.push({
+      key: "sponsor", bg: "#fbfbfa", fg: "#0d0d0d",
+      ms: SPONSOR.ms, lockMs: SPONSOR.lockMs, full: true, interactive: true,
+      nextEntry: { kind: "grow", corner: "br" },
+      render: (_a, ctx) => <SponsorSlide progress={ctx.progress} onBack={ctx.back} />,
+    });
+  }
+
   slides.push({
     key: "power", bg: "#0d0d0d", fg: "#fff",
     render: () => (
@@ -423,9 +450,13 @@ export function StoryViewer({
   const totalSlidesRef = useRef(0);
   const pauseAutoRef = useRef(false);
   const lastNav = useRef(0);
+  const slideMsRef = useRef(SLIDE_MS);
+  const lockMsRef = useRef(0);
 
   const go = useCallback(
     (d: number) => {
+      // Some slides (the sponsor) can't be skipped forward for their first seconds.
+      if (d > 0 && elapsed.current < lockMsRef.current) return;
       // Ignore taps while a transition is still running.
       const now = performance.now();
       if (now - lastNav.current < 420) return;
@@ -459,6 +490,8 @@ export function StoryViewer({
   );
   totalSlidesRef.current = slides.length;
   pauseAutoRef.current = slides[i]?.key === "instructor";
+  slideMsRef.current = slides[i]?.ms ?? SLIDE_MS;
+  lockMsRef.current = slides[i]?.lockMs ?? 0;
 
   useEffect(() => {
     if (startAt === "last") setPos([totalSlidesRef.current - 1, -1]);
@@ -473,8 +506,8 @@ export function StoryViewer({
       last = t;
       if (!paused && !document.hidden && !pauseAutoRef.current) {
         elapsed.current += dt;
-        setProgress(Math.min(1, elapsed.current / SLIDE_MS));
-        if (elapsed.current >= SLIDE_MS) go(1);
+        setProgress(Math.min(1, elapsed.current / slideMsRef.current));
+        if (elapsed.current >= slideMsRef.current) go(1);
       }
       raf = requestAnimationFrame(tick);
     };
@@ -496,8 +529,10 @@ export function StoryViewer({
   const nextSlide = slides[i + 1];
   const downAt = useRef(0);
 
-  const own = entryFor(i);
-  const after = entryFor(i + 1);
+  const own = slides[i - 1]?.nextEntry ?? entryFor(i);
+  const after = s.nextEntry ?? entryFor(i + 1);
+  const locked = !!s.lockMs && elapsed.current < s.lockMs;
+  const ctx: SlideCtx = { progress, back: () => go(-1) };
   // The sticker previews the next slide, at the corner it will grow out of.
   const sticker = nextSlide && after.kind === "grow" ? CORNERS[after.corner] : null;
 
@@ -511,7 +546,7 @@ export function StoryViewer({
   };
 
   return (
-    <Stage fixed onPrev={() => go(-1)} onNext={() => go(1)} prevDisabled={i === 0}>
+    <Stage fixed onPrev={() => go(-1)} onNext={() => go(1)} prevDisabled={i === 0} nextDisabled={locked}>
       {/* initial: the first slide wipes in over the loading screen; not when starting at the end. */}
       <AnimatePresence initial={startAt === "first"} custom={dir}>
         <motion.div
@@ -524,15 +559,19 @@ export function StoryViewer({
           className="absolute inset-0 overflow-hidden"
           style={{ background: s.bg, color: s.fg, zIndex: i + 1 }}
         >
+          {s.full ? (
+            <div className="pointer-events-none relative h-full">{s.render(true, ctx)}</div>
+          ) : (
           <div
             className={`pointer-events-none relative h-full px-7 ${sticker?.cls.startsWith("top") ? "pt-36" : "pt-16"} ${
               sticker && !sticker.cls.startsWith("top") ? "pb-24" : "pb-10"
             } flex flex-col overflow-hidden`}
           >
             <div className="my-auto w-full min-w-0">
-              <Reveal node={s.render(true)} delay={dir > 0 ? 0.5 : 0.25} />
+              <Reveal node={s.render(true, ctx)} delay={dir > 0 ? 0.5 : 0.25} />
             </div>
           </div>
+          )}
 
           {sticker && nextSlide && (
             <motion.div
@@ -559,7 +598,7 @@ export function StoryViewer({
       </div>
 
       {/* Tap zones: left third goes back, the rest goes forward; holding pauses. */}
-      {s.key !== "instructor" && (
+      {!s.interactive && (
         <div
           className="absolute inset-0 top-14 z-20 cursor-pointer"
           onPointerDown={() => { downAt.current = Date.now(); setPaused(true); }}
