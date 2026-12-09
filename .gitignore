@@ -5,3 +5,9 @@ frontend/.next/
 *.log
 stats.json
 proxies.txt
+
+# Live SQLite database (visitor data, changes constantly)
+backend/data/
+*.db
+*.db-shm
+*.db-wal

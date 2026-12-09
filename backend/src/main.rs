@@ -1,5 +1,6 @@
 mod compute;
 mod config;
+mod db;
 mod error;
 mod leetcode;
 mod mock;
@@ -40,11 +41,17 @@ struct AppState {
     store: Arc<Store>,
     not_found: Cache<Key, ()>,
     stats: Arc<SiteStats>,
+    db: Option<db::Db>,
 }
 
 #[derive(Deserialize)]
 struct YearQuery {
     year: Option<i32>,
+}
+
+#[derive(Deserialize)]
+struct StatsQuery {
+    src: Option<String>,
 }
 
 #[tokio::main]
@@ -57,15 +64,42 @@ async fn main() {
         .init();
 
     let cfg = Arc::new(Config::from_env());
+    let db = match cfg.database_url.as_deref() {
+        Some(url) => match db::Db::connect(url).await {
+            Ok(db) => {
+                tracing::info!("connected to sqlite database");
+                Some(db)
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "database connection failed; continuing without db");
+                None
+            }
+        },
+        None => None,
+    };
+
     let state = AppState {
         client: LeetCodeClient::new(&cfg),
         store: Arc::new(Store::new(cfg.cache_ttl, cfg.stale_ttl, cfg.cache_capacity, cfg.cache_file.clone())),
         not_found: Cache::builder().max_capacity(10_000).time_to_live(cfg.not_found_ttl).build(),
         stats: Arc::new(SiteStats::load(cfg.stats_file.clone(), cfg.rate_limit_per_min)),
+        db: db.clone(),
         cfg: cfg.clone(),
     };
 
     state.store.load().await;
+    if let Some(db) = &db {
+        let min_ts = Utc::now().timestamp() - cfg.stale_ttl.as_secs() as i64;
+        let profiles = db.load_profiles(min_ts).await;
+        let loaded = state.store.insert_many(profiles).await;
+        let (wrapped, recent) = db.load_stats().await;
+        let total = wrapped.len();
+        state.stats.hydrate(wrapped, recent);
+        let events = db.load_events(Utc::now().timestamp() - 30 * 86_400).await;
+        let ev_count = events.len();
+        state.stats.hydrate_events(events);
+        tracing::info!(profiles = loaded, users = total, events = ev_count, "restored state from database");
+    }
 
     // Background housekeeping: prune counters every 30s, save them every 60s,
     // save the profile cache every 5 minutes.
@@ -136,12 +170,19 @@ async fn shutdown_signal() {
 
 // ---------- helpers ----------
 
+fn is_trusted_proxy_peer(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+    }
+}
+
 /// The visitor's IP, for rate limiting and the "unwrapping now" count.
-/// Behind a proxy (TRUST_PROXY=1) the TCP peer is the proxy, so read the header it sets:
-/// REAL_IP_HEADER if configured (e.g. cf-connecting-ip behind Cloudflare), otherwise the
-/// last X-Forwarded-For entry, which is the one our own proxy (Caddy) appended.
+/// Behind a trusted proxy (TRUST_PROXY=1 and a loopback/private TCP peer) we read
+/// REAL_IP_HEADER (e.g. cf-connecting-ip behind Cloudflare), otherwise the last
+/// X-Forwarded-For entry appended by our own proxy. Public TCP peers cannot spoof headers.
 fn client_ip(cfg: &Config, headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
-    if cfg.trust_proxy {
+    if cfg.trust_proxy && is_trusted_proxy_peer(peer.ip()) {
         let from_header = |name: &str, last: bool| -> Option<IpAddr> {
             let v = headers.get(name)?.to_str().ok()?;
             let part = if last { v.rsplit(',').next() } else { v.split(',').next() }?;
@@ -182,7 +223,7 @@ fn validate_year(y: Option<i32>) -> Result<i32, AppError> {
 /// Cached, de-duplicated fetch: many concurrent requests for the same user
 /// share one upstream call (moka's try_get_with). If LeetCode fails or has paused
 /// us, fall back to the last-known profile (up to STALE_TTL old) instead of an error.
-async fn get_wrapped(state: &AppState, username: &str, year: i32) -> Result<Arc<Wrapped>, FetchError> {
+async fn get_wrapped(state: &AppState, username: &str, year: i32, country: Option<String>) -> Result<Arc<Wrapped>, FetchError> {
     let key: Key = store::key(username, year);
     if state.not_found.contains_key(&key) {
         return Err(FetchError::NotFound);
@@ -201,12 +242,25 @@ async fn get_wrapped(state: &AppState, username: &str, year: i32) -> Result<Arc<
             };
             let w = Arc::new(compute::build(raw, year));
             state.store.remember(w.clone()).await;
+            if let Some(db) = state.db.clone() {
+                let w_db = w.clone();
+                tokio::spawn(async move {
+                    db.upsert_profile(w_db).await;
+                });
+            }
             Ok(w)
         })
         .await;
     match res {
         Ok(w) => {
-            state.stats.record_wrap(&w.username, w.avatar.clone());
+            state.stats.record_wrap(&w.username, w.avatar.clone(), country.clone());
+            if let Some(db) = state.db.clone() {
+                let username = w.username.clone();
+                let avatar = w.avatar.clone();
+                tokio::spawn(async move {
+                    db.record_wrap(&username, avatar.as_deref(), country.as_deref()).await;
+                });
+            }
             Ok(w)
         }
         Err(e) => {
@@ -239,17 +293,95 @@ async fn health(State(s): State<AppState>) -> impl IntoResponse {
     }))
 }
 
+fn extract_meta(headers: &HeaderMap, src_param: Option<&str>) -> (String, String, String) {
+    let country = headers
+        .get("cf-ipcountry")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| s.len() == 2 && s != "XX" && s != "T1")
+        .unwrap_or_else(|| "Unknown".to_string());
+
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let device = if ua.contains("mobile") || ua.contains("android") || ua.contains("iphone") || ua.contains("ipad") {
+        "Phone"
+    } else {
+        "Desktop"
+    };
+
+    let raw_ref = src_param
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| headers.get(header::REFERER).and_then(|v| v.to_str().ok()))
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let source = if raw_ref.is_empty() || raw_ref.contains("leetwrapped.in") || raw_ref.contains("localhost") {
+        "Direct"
+    } else if raw_ref.contains("google.") {
+        "Google"
+    } else if raw_ref.contains("twitter.com") || raw_ref.contains("x.com") || raw_ref.contains("t.co") {
+        "X"
+    } else if raw_ref.contains("linkedin.com") || raw_ref.contains("lnkd.in") {
+        "LinkedIn"
+    } else if raw_ref.contains("whatsapp") || raw_ref.contains("wa.me") {
+        "WhatsApp"
+    } else if raw_ref.contains("github.com") {
+        "GitHub"
+    } else if raw_ref.contains("bing.com") {
+        "Bing"
+    } else {
+        "Other"
+    };
+
+    (country, source.to_string(), device.to_string())
+}
+
+fn record_visit(state: &AppState, ip: IpAddr, headers: &HeaderMap, src: Option<&str>, action: Option<&str>) {
+    let (country, source, device) = extract_meta(headers, src);
+    let session_ev = state.stats.touch_meta(ip, &country, &source, &device);
+    let action_ev = action.map(|a| state.stats.record_activity(&country, &source, &device, a));
+    if let Some(db) = state.db.clone() {
+        if session_ev.is_some() || action_ev.is_some() {
+            tokio::spawn(async move {
+                if let Some(ev) = session_ev {
+                    db.record_event(ev).await;
+                }
+                if let Some(ev) = action_ev {
+                    db.record_event(ev).await;
+                }
+            });
+        }
+    }
+}
+
+async fn ensure_fetch_budget(state: &AppState, ip: IpAddr, targets: &[(&str, i32)]) -> Result<(), AppError> {
+    state.stats.allow_api(ip, targets.len() as u32).map_err(AppError::RateLimited)?;
+    for &(username, year) in targets {
+        let key = store::key(username, year);
+        if !state.store.fresh.contains_key(&key) && !state.not_found.contains_key(&key) {
+            state.stats.allow_miss(ip).map_err(AppError::RateLimited)?;
+        }
+    }
+    Ok(())
+}
+
 async fn site_stats(
     State(s): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-) -> impl IntoResponse {
-    s.stats.touch(client_ip(&s.cfg, &headers, peer));
+    Query(q): Query<StatsQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let ip = client_ip(&s.cfg, &headers, peer);
+    s.stats.allow_read(ip).map_err(AppError::RateLimited)?;
+    record_visit(&s, ip, &headers, q.src.as_deref(), None);
     let (active, total, recent) = s.stats.snapshot();
-    (
+    let telemetry = s.stats.telemetry();
+    Ok((
         [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({ "activeNow": active, "totalWrapped": total, "recent": recent })),
-    )
+        Json(json!({ "activeNow": active, "totalWrapped": total, "recent": recent, "telemetry": telemetry })),
+    ))
 }
 
 async fn wrapped(
@@ -260,13 +392,13 @@ async fn wrapped(
     Query(q): Query<YearQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     let ip = client_ip(&s.cfg, &headers, peer);
-    s.stats.touch(ip);
-    if !s.stats.allow(ip) {
-        return Err(AppError::RateLimited);
-    }
     let username = validate_username(&username)?;
     let year = validate_year(q.year)?;
-    let w = get_wrapped(&s, &username, year).await?;
+    ensure_fetch_budget(&s, ip, &[(&username, year)]).await?;
+    let (country, _, _) = extract_meta(&headers, None);
+    let country_opt = if country != "Unknown" { Some(country) } else { None };
+    let w = get_wrapped(&s, &username, year, country_opt).await?;
+    record_visit(&s, ip, &headers, None, Some("unwrapped"));
     Ok(cacheable(Json(w)))
 }
 
@@ -278,14 +410,15 @@ async fn compare(
     Query(q): Query<YearQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     let ip = client_ip(&s.cfg, &headers, peer);
-    s.stats.touch(ip);
-    if !s.stats.allow(ip) {
-        return Err(AppError::RateLimited);
-    }
     let (a, b) = (validate_username(&a)?, validate_username(&b)?);
     let year = validate_year(q.year)?;
-    let (wa, wb) = tokio::join!(get_wrapped(&s, &a, year), get_wrapped(&s, &b, year));
-    Ok(cacheable(Json(json!({ "a": wa?, "b": wb? }))))
+    ensure_fetch_budget(&s, ip, &[(&a, year), (&b, year)]).await?;
+    let (country, _, _) = extract_meta(&headers, None);
+    let country_opt = if country != "Unknown" { Some(country) } else { None };
+    let (wa, wb) = tokio::join!(get_wrapped(&s, &a, year, country_opt.clone()), get_wrapped(&s, &b, year, country_opt));
+    let (ra, rb) = (wa?, wb?);
+    record_visit(&s, ip, &headers, None, Some("compared"));
+    Ok(cacheable(Json(json!({ "a": ra, "b": rb }))))
 }
 
 #[cfg(test)]
@@ -318,6 +451,10 @@ mod tests {
 
         cfg.real_ip_header = Some("cf-connecting-ip".into()); // behind Cloudflare
         assert_eq!(client_ip(&cfg, &h, peer).to_string(), "9.9.9.9");
+
+        // Untrusted public TCP peer must not spoof proxy headers even when TRUST_PROXY=1
+        let public_peer: SocketAddr = "8.8.8.8:5000".parse().unwrap();
+        assert_eq!(client_ip(&cfg, &h, public_peer).to_string(), "8.8.8.8");
     }
 
     #[test]

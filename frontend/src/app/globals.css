@@ -26,6 +26,7 @@ body {
   color: var(--color-ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
 }
 
 .tracking-mono {
@@ -52,7 +53,13 @@ body {
 .marquee {
   animation: marquee 40s linear infinite;
 }
+.marquee-reverse {
+  animation: marquee 44s linear infinite reverse;
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .pulse-dot, .marquee { animation: none; }
+  .pulse-dot, .marquee, .marquee-reverse { animation: none; }
 }
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }

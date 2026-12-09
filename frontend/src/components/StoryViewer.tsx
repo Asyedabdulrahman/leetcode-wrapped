@@ -5,6 +5,7 @@ import { Avatar } from "./Avatar";
 import { HEAT_LIME, Heatmap } from "./Heatmap";
 import { useCountUp } from "@/hooks/useCountUp";
 import { LANG_COLORS, compact, num, rankLabel } from "@/lib/format";
+import { INSTRUCTORS } from "@/lib/instructors";
 import type { Wrapped } from "@/lib/types";
 
 const SLIDE_MS = 5200;
@@ -26,7 +27,98 @@ const Kicker = ({ children }: { children: React.ReactNode }) => (
   <p className="font-mono tracking-mono text-sm uppercase opacity-70">{children}</p>
 );
 
-function buildSlides(w: Wrapped): Slide[] {
+function InstructorSlide({
+  selected,
+  onSelect,
+  onSkip,
+}: {
+  selected: string | null;
+  onSelect: (name: string) => void;
+  onSkip: () => void;
+}) {
+  const [custom, setCustom] = useState("");
+  return (
+    <div
+      className="pointer-events-auto"
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerUp={(e) => e.stopPropagation()}
+    >
+      <Kicker>Quick question</Kicker>
+      <h2 className="font-display text-4xl sm:text-5xl mt-3 leading-[1.02]">Who taught you DSA?</h2>
+      <p className="mt-2 text-base opacity-70">Pick one to feature on your final card.</p>
+      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        {INSTRUCTORS.map((inst) => {
+          const active = selected === inst.name;
+          return (
+            <button
+              key={inst.id}
+              type="button"
+              onClick={() => onSelect(inst.name)}
+              className={`cursor-pointer flex items-center gap-3 rounded-2xl border-2 border-ink px-4 py-3 text-left transition-transform active:scale-95 ${
+                active ? "bg-ink text-lime" : "bg-white text-ink"
+              }`}
+            >
+              <span className="h-9 w-9 shrink-0 rounded-full bg-ink/10 overflow-hidden flex items-center justify-center font-display text-sm">
+                {inst.image ? (
+                  <img
+                    src={inst.image}
+                    alt={inst.name}
+                    width={36}
+                    height={36}
+                    decoding="async"
+                    className="h-full w-full object-cover"
+                    onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
+                  />
+                ) : (
+                  inst.name[0]
+                )}
+              </span>
+              <span className="min-w-0">
+                <span className="block font-display text-base leading-tight truncate">{inst.name}</span>
+                {inst.subtitle && <span className="block font-mono text-[11px] opacity-65 truncate">{inst.subtitle}</span>}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <form
+        className="mt-3 flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (custom.trim()) onSelect(custom.trim());
+        }}
+      >
+        <input
+          value={custom}
+          onChange={(e) => setCustom(e.target.value)}
+          placeholder="Other instructor..."
+          maxLength={40}
+          className="flex-1 rounded-full border-2 border-ink bg-white px-4 py-2 text-sm text-ink placeholder:text-ink/50 focus:outline-none"
+        />
+        {custom.trim() && (
+          <button type="submit" className="cursor-pointer rounded-full border-2 border-ink bg-ink text-lime px-4 py-2 font-mono text-xs uppercase">
+            Use
+          </button>
+        )}
+      </form>
+      <button
+        type="button"
+        onClick={onSkip}
+        className="cursor-pointer mt-5 font-mono tracking-mono text-xs uppercase opacity-70 hover:opacity-100"
+      >
+        Skip →
+      </button>
+    </div>
+  );
+}
+
+function buildSlides(
+  w: Wrapped,
+  instructor: string | null,
+  onPickInstructor: (name: string) => void,
+  onSkipInstructor: () => void,
+): Slide[] {
   const y = w.yearStats;
   const maxM = Math.max(1, ...y.monthly);
   const slides: Slide[] = [
@@ -63,6 +155,12 @@ function buildSlides(w: Wrapped): Slide[] {
             <Heatmap levels={y.levels} firstWeekday={y.firstWeekday} colors={HEAT_LIME} className="w-full h-24" />
           </motion.div>
         </>
+      ),
+    },
+    {
+      key: "instructor", bg: "#f4f1ea", fg: "#0d0d0d",
+      render: () => (
+        <InstructorSlide selected={instructor} onSelect={onPickInstructor} onSkip={onSkipInstructor} />
       ),
     },
     {
@@ -203,17 +301,28 @@ function buildSlides(w: Wrapped): Slide[] {
   return slides;
 }
 
-export function StoryViewer({ w, onDone }: { w: Wrapped; onDone: () => void }) {
-  const slides = useMemo(() => buildSlides(w), [w]);
+export function StoryViewer({
+  w,
+  instructor,
+  onSelectInstructor,
+  onDone,
+}: {
+  w: Wrapped;
+  instructor: string | null;
+  onSelectInstructor: (name: string | null) => void;
+  onDone: () => void;
+}) {
   const [i, setI] = useState(0);
   const [paused, setPaused] = useState(false);
   const [progress, setProgress] = useState(0);
   const elapsed = useRef(0);
+  const totalSlidesRef = useRef(0);
+  const pauseAutoRef = useRef(false);
 
   const go = useCallback((d: number) => {
     setI((cur) => {
       const n = cur + d;
-      if (n >= slides.length) {
+      if (n >= totalSlidesRef.current) {
         onDone();
         return cur;
       }
@@ -221,7 +330,23 @@ export function StoryViewer({ w, onDone }: { w: Wrapped; onDone: () => void }) {
     });
     elapsed.current = 0;
     setProgress(0);
-  }, [slides.length, onDone]);
+  }, [onDone]);
+
+  const slides = useMemo(
+    () =>
+      buildSlides(
+        w,
+        instructor,
+        (name) => {
+          onSelectInstructor(name);
+          go(1);
+        },
+        () => go(1),
+      ),
+    [w, instructor, onSelectInstructor, go],
+  );
+  totalSlidesRef.current = slides.length;
+  pauseAutoRef.current = slides[i]?.key === "instructor";
 
   // Autoplay timer (pauses while the user holds the screen or the tab is hidden).
   useEffect(() => {
@@ -230,7 +355,7 @@ export function StoryViewer({ w, onDone }: { w: Wrapped; onDone: () => void }) {
     const tick = (t: number) => {
       const dt = t - last;
       last = t;
-      if (!paused && !document.hidden) {
+      if (!paused && !document.hidden && !pauseAutoRef.current) {
         elapsed.current += dt;
         setProgress(Math.min(1, elapsed.current / SLIDE_MS));
         if (elapsed.current >= SLIDE_MS) go(1);

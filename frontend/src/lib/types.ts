@@ -40,8 +40,37 @@ export interface Wrapped {
   activeYears: number[];
 }
 
+export interface BucketCount {
+  name: string;
+  count: number;
+}
+
+export interface WindowStats {
+  total: number;
+  countries: BucketCount[];
+  sources: BucketCount[];
+  devices: BucketCount[];
+}
+
+export interface VisitEvent {
+  ts: number;
+  country: string;
+  source: string;
+  device: string;
+  action: string;
+}
+
+export interface TelemetrySnapshot {
+  live: WindowStats;
+  today: WindowStats;
+  week: WindowStats;
+  month: WindowStats;
+  feed: VisitEvent[];
+}
+
 export interface SiteStats {
   activeNow: number;
   totalWrapped: number;
-  recent: { username: string; avatar: string | null }[];
+  recent: { username: string; avatar: string | null; country?: string | null; wrappedAt?: number }[];
+  telemetry?: TelemetrySnapshot;
 }

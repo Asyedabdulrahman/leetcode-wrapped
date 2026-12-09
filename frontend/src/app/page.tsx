@@ -11,7 +11,7 @@ import { Avatar } from "@/components/Avatar";
 export default function Home() {
   const year = new Date().getFullYear();
   return (
-    <main>
+    <main className="overflow-x-clip">
       <LiveBar />
       <header className="mx-auto max-w-6xl px-5 pt-8 flex items-center justify-between">
         <Logo />
@@ -23,16 +23,6 @@ export default function Home() {
       </header>
 
       <Hero />
-
-      <div className="mx-auto max-w-6xl px-5"><div className="border-t border-dashed border-ink/25" /></div>
-
-      <section className="mx-auto max-w-6xl px-5 py-10 flex flex-wrap items-center gap-x-8 gap-y-3 text-lg text-ink/60">
-        <span>Four card styles</span>
-        <span className="font-display text-ink">OG</span>
-        <span className="font-display text-ink">Poster</span>
-        <span className="font-display text-ink">Headline</span>
-        <span className="font-display text-ink">Bento</span>
-      </section>
 
       <WrappedCounter />
 
@@ -69,7 +59,7 @@ export default function Home() {
         <div className="mt-8 max-w-3xl"><CompareForm /></div>
       </section>
 
-      <footer className="mx-auto max-w-6xl px-5 py-12 border-t border-ink/15 text-sm text-ink/55 flex flex-wrap gap-4 justify-between">
+      <footer className="mx-auto max-w-6xl px-5 py-12 border-t border-ink/15 text-sm text-ink/55 flex flex-wrap items-center gap-4 justify-between">
         <span>Built for the LeetCode community. Uses public profile data only.</span>
         <span>Not affiliated with or endorsed by LeetCode.</span>
       </footer>

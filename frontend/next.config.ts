@@ -10,6 +10,14 @@ const DIRECT = !!process.env.NEXT_PUBLIC_API_URL;
 const nextConfig: NextConfig = {
   output: process.env.VERCEL ? undefined : "standalone",
   poweredByHeader: false,
+  async headers() {
+    return [
+      {
+        source: "/instructors/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+    ];
+  },
   async rewrites() {
     return DIRECT ? [] : [{ source: "/api/:path*", destination: `${API_URL}/api/:path*` }];
   },

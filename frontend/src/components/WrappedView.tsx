@@ -13,15 +13,44 @@ type State =
   | { kind: "error"; status: number; message: string }
   | { kind: "ready"; w: Wrapped };
 
-export function WrappedView({ username, year, demo }: { username: string; year?: number; demo?: Wrapped }) {
+export function WrappedView({
+  username,
+  year,
+  demo,
+  startOnCard = false,
+}: {
+  username: string;
+  year?: number;
+  demo?: Wrapped;
+  startOnCard?: boolean;
+}) {
   const [state, setState] = useState<State>(demo ? { kind: "ready", w: demo } : { kind: "loading" });
-  const [phase, setPhase] = useState<"story" | "card">("story");
+  const [phase, setPhase] = useState<"story" | "card">(startOnCard ? "card" : "story");
+  const [instructor, setInstructor] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [shareUrl, setShareUrl] = useState("");
   const [busyNote, setBusyNote] = useState<string | null>(null);
   const busyRetries = useRef(0);
 
-  useEffect(() => setShareUrl(window.location.href.split("#")[0]), []);
+  useEffect(() => {
+    setShareUrl(window.location.href.split("#")[0].split("?")[0]);
+    try {
+      const saved = localStorage.getItem(`lcw-instructor:${username.toLowerCase()}`);
+      if (saved) setInstructor(saved);
+    } catch {}
+  }, [username]);
+
+  const updateInstructor = useCallback(
+    (name: string | null) => {
+      setInstructor(name);
+      try {
+        const key = `lcw-instructor:${username.toLowerCase()}`;
+        if (name) localStorage.setItem(key, name);
+        else localStorage.removeItem(key);
+      } catch {}
+    },
+    [username],
+  );
 
   useEffect(() => {
     if (demo) return;
@@ -63,14 +92,14 @@ export function WrappedView({ username, year, demo }: { username: string; year?:
   const w = state.w;
   return (
     <>
-      {phase === "story" && <StoryViewer w={w} onDone={done} />}
+      {phase === "story" && <StoryViewer w={w} instructor={instructor} onSelectInstructor={updateInstructor} onDone={done} />}
       <main className="min-h-dvh">
         <header className="mx-auto max-w-6xl px-5 pt-8 flex items-center justify-between">
           <Logo />
           <Link href="/" className="font-mono tracking-mono text-sm">NEW →</Link>
         </header>
         <section className="mx-auto max-w-6xl px-5 py-12">
-          <CardStudio w={w} shareUrl={shareUrl} onReplay={() => setPhase("story")} />
+          <CardStudio w={w} shareUrl={shareUrl} instructor={instructor} onChangeInstructor={updateInstructor} onReplay={() => setPhase("story")} />
         </section>
         {!demo && (
           <section className="mx-auto max-w-6xl px-5 pb-20">

@@ -21,13 +21,13 @@ function Tile({ label, value, filled, t }: { label: string; value: string; fille
 }
 
 /** "This year I made N submissions." with tiles underneath. */
-export function HeadlineCard({ w, variant = 0 }: CardProps) {
+export function HeadlineCard({ w, variant = 0, instructor, rounded = true }: CardProps) {
   const t = THEMES[variant % THEMES.length];
   const y = w.yearStats;
   const also = w.languages.slice(1, 5).map((l) => l.name).join(" · ");
   const rank = hasTopPercent(w) ? `${rankLabel(w)} of coders.` : w.ranking ? `Rank ${rankLabel(w)}.` : "";
   return (
-    <CardCanvas bg={t.bg} className="text-white">
+    <CardCanvas bg={t.bg} className="text-white" rounded={rounded}>
       <div className="flex flex-col h-full p-5">
         <div className="flex items-center justify-between font-mono text-[10px]">
           <span className="flex items-center gap-2">
@@ -62,7 +62,7 @@ export function HeadlineCard({ w, variant = 0 }: CardProps) {
           className="w-full h-[72px] mt-4"
         />
 
-        <CardFooter year={w.year} />
+        <CardFooter year={w.year} instructor={instructor} />
       </div>
     </CardCanvas>
   );

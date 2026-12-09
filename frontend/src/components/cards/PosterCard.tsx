@@ -18,12 +18,12 @@ function Row({ label, value }: { label: string; value: string }) {
 }
 
 /** Bold single-colour poster with big right-aligned numbers. */
-export function PosterCard({ w, variant = 0 }: CardProps) {
+export function PosterCard({ w, variant = 0, instructor, rounded = true }: CardProps) {
   const y = w.yearStats;
   const bg = BG[variant % BG.length];
   const light = bg === "#2f3bff";
   return (
-    <CardCanvas bg={bg} className={light ? "text-white" : "text-ink"}>
+    <CardCanvas bg={bg} className={light ? "text-white" : "text-ink"} rounded={rounded}>
       <div className="flex flex-col h-full p-5 gap-3">
         <div className="flex items-center gap-3">
           <Avatar username={w.username} src={w.avatar} size={52} rounded="12px" />
@@ -73,7 +73,7 @@ export function PosterCard({ w, variant = 0 }: CardProps) {
           <Row label="Active days" value={num(y.activeDays)} />
         </div>
 
-        <CardFooter year={w.year} dark={light} />
+        <CardFooter year={w.year} dark={light} instructor={instructor} />
       </div>
     </CardCanvas>
   );

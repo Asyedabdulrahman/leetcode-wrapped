@@ -63,6 +63,19 @@ impl Store {
         self.stale.insert(key(&w.username, w.year), w).await;
     }
 
+    pub async fn insert_many(&self, list: Vec<Wrapped>) -> usize {
+        let n = list.len();
+        for w in list {
+            let w = Arc::new(w);
+            let k = key(&w.username, w.year);
+            self.fresh.insert(k.clone(), w.clone()).await;
+            self.stale.insert(k, w).await;
+        }
+        self.fresh.run_pending_tasks().await;
+        self.stale.run_pending_tasks().await;
+        n
+    }
+
     /// Load profiles saved by a previous run. Expired ones drop out on their own.
     pub async fn load(&self) {
         let Some(file) = &self.file else { return };
@@ -74,15 +87,7 @@ impl Store {
                 return;
             }
         };
-        let n = list.len();
-        for w in list {
-            let w = Arc::new(w);
-            let k = key(&w.username, w.year);
-            self.fresh.insert(k.clone(), w.clone()).await;
-            self.stale.insert(k, w).await;
-        }
-        self.fresh.run_pending_tasks().await;
-        self.stale.run_pending_tasks().await;
+        let n = self.insert_many(list).await;
         tracing::info!(loaded = n, fresh = self.fresh.entry_count(), kept = self.stale.entry_count(), "cache restored from disk");
     }
 

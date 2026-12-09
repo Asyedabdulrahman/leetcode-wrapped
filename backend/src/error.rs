@@ -26,7 +26,7 @@ pub enum AppError {
     #[error("No LeetCode user with that username.")]
     NotFound,
     #[error("Too many requests. Try again in a minute.")]
-    RateLimited,
+    RateLimited(u64),
     #[error("LeetCode is not responding right now. Try again shortly.")]
     Upstream,
     #[error("Lots of people are unwrapping right now. Retrying in a few seconds.")]
@@ -54,7 +54,7 @@ impl IntoResponse for AppError {
         let (status, code) = match self {
             AppError::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
             AppError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
-            AppError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
+            AppError::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             AppError::Upstream => (StatusCode::BAD_GATEWAY, "upstream"),
             AppError::Busy => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
             AppError::Paused(_) => (StatusCode::SERVICE_UNAVAILABLE, "paused"),
@@ -62,7 +62,7 @@ impl IntoResponse for AppError {
         let body = Json(json!({ "error": code, "message": self.to_string() }));
         let retry_after = match self {
             AppError::Busy => Some(5),
-            AppError::RateLimited => Some(60), // the per-IP window is one minute
+            AppError::RateLimited(s) => Some(s.clamp(1, 60)),
             AppError::Paused(s) => Some(s.max(1)),
             _ => None,
         };

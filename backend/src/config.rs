@@ -32,6 +32,7 @@ pub struct Config {
     pub trust_proxy: bool,
     pub real_ip_header: Option<String>,
     pub stats_file: Option<PathBuf>,
+    pub database_url: Option<String>,
 }
 
 /// Proxies from PROXY_URLS (comma or newline separated) and PROXY_FILE (one per line).
@@ -125,6 +126,11 @@ impl Config {
                 .map(|h| h.trim().to_ascii_lowercase())
                 .filter(|h| !h.is_empty()),
             stats_file: env::var("STATS_FILE").ok().map(PathBuf::from),
+            database_url: match env::var("DATABASE_URL") {
+                Ok(v) if v.trim().is_empty() || matches!(v.trim(), "off" | "none") => None,
+                Ok(v) => Some(v),
+                Err(_) => Some("sqlite:data/leetwrapped.db".into()),
+            },
         }
     }
 }

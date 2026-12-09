@@ -22,26 +22,32 @@ export function UsernameForm({ year, currentYear }: { year: number; currentYear:
   };
 
   return (
-    <form onSubmit={submit} noValidate>
-      <div className="flex items-center rounded-full border-[3px] border-ink bg-white p-1.5 offset-shadow">
+    <form onSubmit={submit} noValidate className="w-full min-w-0">
+      <div className="flex items-center w-full min-w-0 rounded-full border-[3px] border-ink bg-white p-1 sm:p-1.5 offset-shadow">
         <label htmlFor="username" className="sr-only">LeetCode username</label>
-        <span className="pl-5 font-mono text-xl text-ink/40 select-none">@</span>
+        <span className="pl-3 sm:pl-5 font-mono text-base sm:text-xl text-ink/40 select-none shrink-0">@</span>
         <input
           id="username"
+          size={1}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder="leetcode-username"
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
-          className="flex-1 min-w-0 bg-transparent font-mono text-lg sm:text-xl px-1 py-3 outline-none placeholder:text-ink/35"
+          className="flex-1 w-0 min-w-0 bg-transparent font-mono text-sm sm:text-xl px-1.5 py-2.5 sm:py-3 outline-none placeholder:text-ink/35"
         />
         <button
           type="submit"
           disabled={busy}
-          className="rounded-full bg-ink text-lime font-display text-lg sm:text-2xl px-6 sm:px-9 py-3 sm:py-4 whitespace-nowrap transition-transform active:scale-95 disabled:opacity-70"
+          className="cursor-pointer shrink-0 rounded-full bg-ink text-lime font-display text-base sm:text-2xl px-4 sm:px-9 py-2.5 sm:py-4 whitespace-nowrap transition-transform active:scale-95 disabled:opacity-70"
         >
-          {busy ? "Unwrapping…" : "Unwrap →"}
+          {busy ? "Unwrapping…" : (
+            <>
+              <span className="sm:hidden">Unwrap →</span>
+              <span className="hidden sm:inline">Unwrap {year} →</span>
+            </>
+          )}
         </button>
       </div>
       {error && <p role="alert" className="mt-3 pl-4 text-sm text-red-700">{error}</p>}

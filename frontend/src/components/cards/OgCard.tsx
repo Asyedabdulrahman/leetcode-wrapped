@@ -15,11 +15,17 @@ function Tile({ label, value }: { label: string; value: string }) {
   );
 }
 
+const OG_BGS = [
+  "radial-gradient(120% 70% at 50% 0%, #1d2421 0%, #0c0f0e 55%, #090a0a 100%)",
+  "radial-gradient(120% 70% at 50% 0%, #1e2447 0%, #0f1224 55%, #090b14 100%)",
+];
+
 /** Dark glass card with a grid of stat tiles. */
-export function OgCard({ w }: CardProps) {
+export function OgCard({ w, variant = 0, instructor, rounded = true }: CardProps) {
   const y = w.yearStats;
+  const bg = OG_BGS[variant % OG_BGS.length];
   return (
-    <CardCanvas bg="radial-gradient(120% 70% at 50% 0%, #1d2421 0%, #0c0f0e 55%, #090a0a 100%)">
+    <CardCanvas bg={bg} rounded={rounded}>
       <div className="flex flex-col h-full p-5 gap-3.5">
         <div className="flex items-center gap-3">
           <Avatar username={w.username} src={w.avatar} size={38} />
@@ -45,7 +51,7 @@ export function OgCard({ w }: CardProps) {
           <Tile label="Power level" value={w.powerLevel.title} />
         </div>
 
-        <CardFooter year={w.year} mono={false} />
+        <CardFooter year={w.year} mono={false} instructor={instructor} />
       </div>
     </CardCanvas>
   );

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { USERNAME_RE, cleanUsername } from "@/lib/api";
 
 const field =
-  "min-w-0 w-full rounded-full border-[3px] border-ink bg-white px-5 py-4 font-mono text-lg outline-none placeholder:text-ink/35 focus:bg-lime/20";
+  "min-w-0 w-full rounded-full border-[3px] border-ink bg-white px-4 sm:px-5 py-3 sm:py-4 font-mono text-base sm:text-lg outline-none placeholder:text-ink/35 focus:bg-lime/20";
 
 export function CompareForm({ defaultA = "" }: { defaultA?: string }) {
   const router = useRouter();

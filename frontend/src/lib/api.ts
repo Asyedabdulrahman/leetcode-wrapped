@@ -47,7 +47,13 @@ export const fetchCompare = (a: string, b: string, year?: number, signal?: Abort
     signal,
   );
 
-export const fetchStats = (signal?: AbortSignal) => get<SiteStats>("/api/stats", signal);
+export const fetchStats = (signal?: AbortSignal, src?: string) =>
+  get<SiteStats>(src ? `/api/stats?src=${encodeURIComponent(src)}` : "/api/stats", signal);
 
 export const USERNAME_RE = /^@?[A-Za-z0-9_.-]{1,40}$/;
-export const cleanUsername = (u: string) => u.trim().replace(/^@/, "");
+export const cleanUsername = (u: string) => {
+  const s = u.trim();
+  const match = s.match(/leetcode\.com\/(?:u\/)?([^/?#]+)/i);
+  if (match) return match[1].replace(/^@/, "");
+  return s.replace(/^@/, "");
+};
