@@ -1,7 +1,6 @@
 "use client";
 import { AnimatePresence, motion } from "framer-motion";
 import { Children, Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Avatar } from "./Avatar";
 import { ProgressBars, Stage } from "./Stage";
 import { HEAT_LIME, Heatmap } from "./Heatmap";
 import { useCountUp } from "@/hooks/useCountUp";
@@ -10,6 +9,13 @@ import { INSTRUCTORS } from "@/lib/instructors";
 import type { Wrapped } from "@/lib/types";
 
 const SLIDE_MS = 5200;
+/** Opacity of each cell in the intro slide's little contribution grid. */
+const INTRO_GRID = [
+  0.1, 0.55, 0.18, 0.75, 0.1, 0.35, 0.18,
+  0.35, 0.1, 0.75, 0.35, 0.55, 0.1, 0.75,
+  0.18, 0.55, 0.1, 0.18, 0.75, 0.35, 0.1,
+  0.55, 0.18, 0.35, 0.1, 0.35, 0.55, 0.18,
+];
 const MONTH_SHORT = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 
 interface Slide {
@@ -139,18 +145,27 @@ function buildSlides(
   const maxM = Math.max(1, ...y.monthly);
   const slides: Slide[] = [
     {
-      key: "intro", bg: "#0d0d0d", fg: "#fff",
+      key: "intro", bg: "#d4ff3a", fg: "#0d0d0d",
       render: () => (
         <>
-          <Avatar username={w.username} src={w.avatar} size={88} rounded="20px" />
-          <p className="font-mono mt-6 opacity-70">@{w.username}</p>
-          <h2 className="font-display leading-[0.95] mt-3" style={{ fontSize: fit("LeetCode.", 60) }}>Your {w.year}<br />on LeetCode.</h2>
-          <p className="mt-6 text-xl opacity-70">Let&apos;s replay it.</p>
+          <p className="font-mono text-xs tracking-mono uppercase opacity-70">@{w.username}</p>
+          <h2 className="font-display leading-[0.8] tracking-[-0.04em] mt-3" style={{ fontSize: fit("20", 320, 0.6) }}>
+            {String(w.year).slice(0, 2)}
+            <br />
+            {String(w.year).slice(2)}
+          </h2>
+          <div className="mt-7 grid grid-cols-7 gap-1 w-[34cqw]">
+            {INTRO_GRID.map((o, idx) => (
+              <span key={idx} className="aspect-square rounded-[3px]" style={{ background: `rgba(13,13,13,${o})` }} />
+            ))}
+          </div>
+          <p className="mt-6 font-display text-[min(26px,7cqw)] leading-[1.05]">Your year in<br />code is ready.</p>
+          <p className="mt-3 font-mono text-[10px] tracking-mono uppercase opacity-60">Tap →</p>
         </>
       ),
     },
     {
-      key: "subs", bg: "#d4ff3a", fg: "#0d0d0d",
+      key: "subs", bg: "#f4f3ee", fg: "#0d0d0d",
       render: (a) => (
         <>
           <Kicker>This year you made</Kicker>
@@ -489,14 +504,16 @@ export function StoryViewer({
   // Each slide keeps these variants while it exits, so it knows how it arrived (to
   // reverse that when you go back) and how the next one covers it.
   const variants = {
-    enter: (d: number) => (d > 0 ? hiddenAt(own) : coveredBy(after)),
+    enter: (d: number) =>
+      d > 0 ? (i === 0 ? { ...FULL, y: "100%", transition: { duration: 0.75, ease: EASE_WIPE } } : hiddenAt(own)) : coveredBy(after),
     center: { ...FULL, transition: { duration: own.kind === "grow" ? 0.7 : 0.65, ease: own.kind === "grow" ? EASE_WIPE : EASE_SLIDE } },
     exit: (d: number) => (d > 0 ? coveredBy(after) : hiddenAt(own)),
   };
 
   return (
     <Stage fixed onPrev={() => go(-1)} onNext={() => go(1)} prevDisabled={i === 0}>
-      <AnimatePresence initial={false} custom={dir}>
+      {/* initial: the first slide wipes in over the loading screen; not when starting at the end. */}
+      <AnimatePresence initial={startAt === "first"} custom={dir}>
         <motion.div
           key={s.key}
           custom={dir}

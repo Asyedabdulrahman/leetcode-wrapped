@@ -6,8 +6,8 @@ import type { Wrapped } from "@/lib/types";
 import { StoryViewer } from "./StoryViewer";
 import { CardStudio } from "./CardStudio";
 import { CardView } from "./CardView";
+import { LoadingScreen } from "./LoadingScreen";
 import { CompareForm } from "./CompareForm";
-import { Frame } from "./Stage";
 
 const MIN_LOADING_MS = 3000;
 
@@ -113,7 +113,7 @@ export function WrappedView({
     setPhase("story");
   }, []);
 
-  if (state.kind === "loading" || !minWaitDone) return <Loading year={year ?? new Date().getFullYear()} username={username} note={busyNote} />;
+  if (state.kind === "loading" || !minWaitDone) return <LoadingScreen year={year ?? new Date().getFullYear()} username={username} note={busyNote} />;
   if (state.kind === "error") return <ErrorView {...state} retry={() => setAttempt((a) => a + 1)} />;
 
   const w = state.w;
@@ -151,29 +151,6 @@ export function WrappedView({
         )}
       </main>
     </>
-  );
-}
-
-function Loading({ year, username, note }: { year: number; username: string; note: string | null }) {
-  return (
-    <main className="fixed inset-0 z-50 bg-[#0b0b0b] text-white flex items-center justify-center" aria-busy>
-      <Frame style={{ background: "#0d0d0d" }}>
-        <div className="absolute inset-0 px-7 flex flex-col justify-center">
-          <div className="grid grid-cols-6 gap-1.5 w-40">
-            {Array.from({ length: 24 }, (_, i) => (
-              <span
-                key={i}
-                className="pulse-dot aspect-square rounded-[4px]"
-                style={{ animationDelay: `${(i * 0.37) % 2.2}s`, background: ["#1f2a1f", "#3ddc5a", "#16a34a", "#d4ff3a"][(i * 7) % 4] }}
-              />
-            ))}
-          </div>
-          <p className="mt-10 font-mono text-[10px] tracking-mono text-lime uppercase">Fetching {year} · @{username}</p>
-          <p className="mt-2 font-display text-[min(40px,10cqw)] leading-[1.02]">Crunching your {year}…</p>
-          {note && <p className="mt-4 text-sm text-lime">{note}</p>}
-        </div>
-      </Frame>
-    </main>
   );
 }
 
