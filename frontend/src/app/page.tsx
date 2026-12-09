@@ -15,7 +15,7 @@ export default function Home() {
       <LiveBar />
       <header className="mx-auto max-w-6xl px-5 pt-8 flex items-center justify-between">
         <Logo />
-        <nav className="flex items-center gap-6 font-mono tracking-mono text-sm">
+        <nav className="flex items-center gap-6 font-mono tracking-mono text-xs font-semibold">
           <a href="#examples" className="hidden sm:inline">EXAMPLES →</a>
           <a href="#compare" className="hidden sm:inline">COMPARE →</a>
           <span className="text-ink/50">{year}</span>

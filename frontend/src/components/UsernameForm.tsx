@@ -23,9 +23,9 @@ export function UsernameForm({ year, currentYear }: { year: number; currentYear:
 
   return (
     <form onSubmit={submit} noValidate className="w-full min-w-0">
-      <div className="flex items-center w-full min-w-0 rounded-full border-[3px] border-ink bg-white p-1 sm:p-1.5 offset-shadow">
+      <div className="flex items-center w-full min-w-0 rounded-full border-[3px] border-ink bg-white p-1 sm:p-1 offset-shadow">
         <label htmlFor="username" className="sr-only">LeetCode username</label>
-        <span className="pl-3 sm:pl-5 font-mono text-base sm:text-xl text-ink/40 select-none shrink-0">@</span>
+        <span className="pl-3 sm:pl-5 font-mono text-base sm:text-lg text-ink/40 select-none shrink-0">@</span>
         <input
           id="username"
           size={1}
@@ -35,12 +35,12 @@ export function UsernameForm({ year, currentYear }: { year: number; currentYear:
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
-          className="flex-1 w-0 min-w-0 bg-transparent font-mono text-sm sm:text-xl px-1.5 py-2.5 sm:py-3 outline-none placeholder:text-ink/35"
+          className="flex-1 w-0 min-w-0 bg-transparent font-mono text-sm sm:text-base px-1.5 py-2.5 sm:py-2.5 outline-none placeholder:text-ink/35"
         />
         <button
           type="submit"
           disabled={busy}
-          className="cursor-pointer shrink-0 rounded-full bg-ink text-lime font-display text-base sm:text-2xl px-4 sm:px-9 py-2.5 sm:py-4 whitespace-nowrap transition-transform active:scale-95 disabled:opacity-70"
+          className="cursor-pointer shrink-0 rounded-full bg-ink text-lime font-display text-base sm:text-lg px-4 sm:px-6 py-2.5 sm:py-3 whitespace-nowrap transition-transform active:scale-95 disabled:opacity-70"
         >
           {busy ? "Unwrapping…" : (
             <>
