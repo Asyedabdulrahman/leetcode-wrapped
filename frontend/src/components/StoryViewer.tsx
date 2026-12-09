@@ -67,9 +67,9 @@ function InstructorSlide({
       onPointerUp={(e) => e.stopPropagation()}
     >
       <Kicker>Quick question</Kicker>
-      <h2 className="font-display mt-3 leading-[1.02]" style={{ fontSize: fit("taught", 42) }}>Who taught you DSA?</h2>
+      <h2 className="font-display mt-3 leading-[1.02]" style={{ fontSize: "min(34px, 9cqw)" }}>Who taught you DSA?</h2>
       <p className="mt-2 text-sm opacity-70">Pick one to feature on your final card.</p>
-      <div className="mt-5 grid grid-cols-2 gap-2">
+      <div className="mt-4 flex flex-col gap-1.5">
         {INSTRUCTORS.map((inst) => {
           const active = selected === inst.name;
           return (
@@ -77,7 +77,7 @@ function InstructorSlide({
               key={inst.id}
               type="button"
               onClick={() => onSelect(inst.name)}
-              className={`cursor-pointer flex items-center gap-2 rounded-xl border-2 border-ink px-2 py-2 text-left transition-transform hover:-translate-y-0.5 active:scale-95 ${
+              className={`cursor-pointer flex w-full items-center gap-3 rounded-xl border-2 border-ink px-2.5 py-1.5 text-left transition-transform hover:-translate-y-0.5 active:scale-95 ${
                 active ? "bg-ink text-lime" : "bg-white text-ink"
               }`}
             >
@@ -96,9 +96,9 @@ function InstructorSlide({
                   inst.name[0]
                 )}
               </span>
-              <span className="min-w-0">
-                <span className="block font-display text-[13px] leading-tight truncate">{inst.name}</span>
-                {inst.subtitle && <span className="block font-mono text-[9px] opacity-65 truncate">{inst.subtitle}</span>}
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] font-semibold leading-tight">{inst.name}</span>
+                {inst.subtitle && <span className="block font-mono text-[10px] opacity-60 truncate">{inst.subtitle}</span>}
               </span>
             </button>
           );
