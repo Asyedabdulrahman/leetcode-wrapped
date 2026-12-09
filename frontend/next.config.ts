@@ -8,6 +8,9 @@ const API_URL = process.env.API_URL ?? "http://127.0.0.1:8080";
 const DIRECT = !!process.env.NEXT_PUBLIC_API_URL;
 
 const nextConfig: NextConfig = {
+  // deploy/deploy.ps1 builds each release into its own folder (.next-blue / .next-green)
+  // so a build never touches the files the running site is serving.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   output: process.env.VERCEL ? undefined : "standalone",
   poweredByHeader: false,
   async headers() {

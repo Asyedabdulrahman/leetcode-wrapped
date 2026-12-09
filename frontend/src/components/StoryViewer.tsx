@@ -1,7 +1,8 @@
 "use client";
 import { AnimatePresence, motion } from "framer-motion";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Children, Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Avatar } from "./Avatar";
+import { ProgressBars, Stage } from "./Stage";
 import { HEAT_LIME, Heatmap } from "./Heatmap";
 import { useCountUp } from "@/hooks/useCountUp";
 import { LANG_COLORS, compact, num, rankLabel } from "@/lib/format";
@@ -18,9 +19,12 @@ interface Slide {
   render: (active: boolean) => React.ReactNode;
 }
 
-function Big({ value, active, className = "" }: { value: number; active: boolean; className?: string }) {
+function Big({ value, active, size, className = "" }: { value: number; active: boolean; size: number; className?: string }) {
   const v = useCountUp(value, 1400, active);
-  return <div className={`font-display leading-[0.9] tracking-tight ${className}`}>{num(v)}</div>;
+  const chars = Math.max(2, num(value).length);
+  // Never wider than the frame: shrink long numbers (cqw = % of the frame width).
+  const fontSize = `min(${size}px, ${Math.floor(150 / chars)}cqw)`;
+  return <div className={`font-display leading-[0.9] tracking-tight ${className}`} style={{ fontSize }}>{num(v)}</div>;
 }
 
 const Kicker = ({ children }: { children: React.ReactNode }) => (
@@ -45,9 +49,9 @@ function InstructorSlide({
       onPointerUp={(e) => e.stopPropagation()}
     >
       <Kicker>Quick question</Kicker>
-      <h2 className="font-display text-4xl sm:text-5xl mt-3 leading-[1.02]">Who taught you DSA?</h2>
-      <p className="mt-2 text-base opacity-70">Pick one to feature on your final card.</p>
-      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      <h2 className="font-display text-[min(42px,10.5cqw)] mt-3 leading-[1.02]">Who taught you DSA?</h2>
+      <p className="mt-2 text-sm opacity-70">Pick one to feature on your final card.</p>
+      <div className="mt-5 grid grid-cols-2 gap-2">
         {INSTRUCTORS.map((inst) => {
           const active = selected === inst.name;
           return (
@@ -55,17 +59,17 @@ function InstructorSlide({
               key={inst.id}
               type="button"
               onClick={() => onSelect(inst.name)}
-              className={`cursor-pointer flex items-center gap-3 rounded-2xl border-2 border-ink px-4 py-3 text-left transition-transform active:scale-95 ${
+              className={`cursor-pointer flex items-center gap-2 rounded-xl border-2 border-ink px-2 py-2 text-left transition-transform hover:-translate-y-0.5 active:scale-95 ${
                 active ? "bg-ink text-lime" : "bg-white text-ink"
               }`}
             >
-              <span className="h-9 w-9 shrink-0 rounded-full bg-ink/10 overflow-hidden flex items-center justify-center font-display text-sm">
+              <span className="h-7 w-7 shrink-0 rounded-full bg-ink/10 overflow-hidden flex items-center justify-center font-display text-sm">
                 {inst.image ? (
                   <img
                     src={inst.image}
                     alt={inst.name}
-                    width={36}
-                    height={36}
+                    width={28}
+                    height={28}
                     decoding="async"
                     className="h-full w-full object-cover"
                     onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
@@ -75,8 +79,8 @@ function InstructorSlide({
                 )}
               </span>
               <span className="min-w-0">
-                <span className="block font-display text-base leading-tight truncate">{inst.name}</span>
-                {inst.subtitle && <span className="block font-mono text-[11px] opacity-65 truncate">{inst.subtitle}</span>}
+                <span className="block font-display text-[13px] leading-tight truncate">{inst.name}</span>
+                {inst.subtitle && <span className="block font-mono text-[9px] opacity-65 truncate">{inst.subtitle}</span>}
               </span>
             </button>
           );
@@ -105,7 +109,7 @@ function InstructorSlide({
       <button
         type="button"
         onClick={onSkip}
-        className="cursor-pointer mt-5 font-mono tracking-mono text-xs uppercase opacity-70 hover:opacity-100"
+        className="cursor-pointer mt-4 font-mono tracking-mono text-xs uppercase opacity-70 hover:opacity-100"
       >
         Skip →
       </button>
@@ -128,7 +132,7 @@ function buildSlides(
         <>
           <Avatar username={w.username} src={w.avatar} size={88} rounded="20px" />
           <p className="font-mono mt-6 opacity-70">@{w.username}</p>
-          <h2 className="font-display text-6xl sm:text-7xl leading-[0.95] mt-3">Your {w.year}<br />on LeetCode.</h2>
+          <h2 className="font-display text-[min(60px,15cqw)] leading-[0.95] mt-3">Your {w.year}<br />on LeetCode.</h2>
           <p className="mt-6 text-xl opacity-70">Let&apos;s replay it.</p>
         </>
       ),
@@ -138,8 +142,8 @@ function buildSlides(
       render: (a) => (
         <>
           <Kicker>This year you made</Kicker>
-          <Big value={y.submissions} active={a} className="text-[96px] sm:text-[140px] mt-4" />
-          <p className="font-display text-4xl mt-2">submissions.</p>
+          <Big value={y.submissions} active={a} size={104} className="mt-4" />
+          <p className="font-display text-[min(36px,9cqw)] mt-2">submissions.</p>
           <p className="mt-6 text-xl">That&apos;s about {Math.max(1, Math.round(y.submissions / 52))} a week.</p>
         </>
       ),
@@ -149,8 +153,8 @@ function buildSlides(
       render: (a) => (
         <>
           <Kicker>You showed up on</Kicker>
-          <Big value={y.activeDays} active={a} className="text-[96px] sm:text-[130px] mt-4 text-lime" />
-          <p className="font-display text-4xl mt-2">days.</p>
+          <Big value={y.activeDays} active={a} size={104} className="mt-4 text-lime" />
+          <p className="font-display text-[min(36px,9cqw)] mt-2">days.</p>
           <motion.div initial={{ clipPath: "inset(0 100% 0 0)" }} animate={a ? { clipPath: "inset(0 0% 0 0)" } : {}} transition={{ duration: 1.8, ease: "easeOut" }} className="mt-10">
             <Heatmap levels={y.levels} firstWeekday={y.firstWeekday} colors={HEAT_LIME} className="w-full h-24" />
           </motion.div>
@@ -168,8 +172,8 @@ function buildSlides(
       render: (a) => (
         <>
           <Kicker>Longest streak</Kicker>
-          <Big value={y.longestStreak} active={a} className="text-[120px] sm:text-[170px] mt-4" />
-          <p className="font-display text-4xl mt-2">days in a row.</p>
+          <Big value={y.longestStreak} active={a} size={130} className="mt-4" />
+          <p className="font-display text-[min(36px,9cqw)] mt-2">days in a row.</p>
           <p className="mt-6 text-xl">
             {y.longestStreak >= 30 ? "Unshakeable." : y.longestStreak >= 7 ? "A solid habit." : "Every streak starts with day one."}
           </p>
@@ -181,7 +185,7 @@ function buildSlides(
       render: (a) => (
         <>
           <Kicker>Your peak</Kicker>
-          <p className="font-display text-6xl sm:text-7xl mt-4">{y.bestMonth?.label ?? "—"}</p>
+          <p className="font-display text-[min(60px,15cqw)] mt-4">{y.bestMonth?.label ?? "—"}</p>
           <p className="text-xl mt-2 opacity-80">{y.bestMonth ? `${num(y.bestMonth.count)} submissions` : "No activity yet"}</p>
           <div className="flex items-end gap-2 h-36 mt-8">
             {y.monthly.map((m, i) => (
@@ -209,7 +213,7 @@ function buildSlides(
         return (
           <>
             <Kicker>Problems solved, all time</Kicker>
-            <Big value={s.total} active={a} className="text-[110px] sm:text-[150px] mt-4" />
+            <Big value={s.total} active={a} size={112} className="mt-4" />
             <div className="mt-8 space-y-4">
               {([["Easy", s.easy, "#3ddc5a"], ["Medium", s.medium, "#ff7a1a"], ["Hard", s.hard, "#ff4fa8"]] as const).map(([label, n, c], i) => (
                 <div key={label}>
@@ -232,7 +236,7 @@ function buildSlides(
       render: () => (
         <>
           <Kicker>You think in</Kicker>
-          <p className="font-display text-6xl sm:text-7xl mt-4 text-lime">{w.languages[0].name}</p>
+          <p className="font-display text-[min(60px,15cqw)] mt-4 text-lime">{w.languages[0].name}</p>
           <ol className="mt-10 space-y-3">
             {w.languages.slice(0, 5).map((l, i) => (
               <motion.li key={l.name} initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.2 + i * 0.12 }} className="flex items-center gap-4 text-2xl">
@@ -274,7 +278,7 @@ function buildSlides(
       render: (a) => (
         <>
           <Kicker>Contest rating</Kicker>
-          <Big value={Math.round(c.rating)} active={a} className="text-[110px] sm:text-[150px] mt-4" />
+          <Big value={Math.round(c.rating)} active={a} size={112} className="mt-4" />
           <div className="mt-6 space-y-2 text-xl">
             {c.topPercentage != null && <p><b>{rankLabel(w)}</b> of contest players</p>}
             <p>{c.contestsThisYear} contests this year{c.ratingChangeThisYear != null && <> · <b>{c.ratingChangeThisYear >= 0 ? "+" : ""}{Math.round(c.ratingChangeThisYear)}</b> rating</>}</p>
@@ -290,7 +294,7 @@ function buildSlides(
     render: () => (
       <>
         <Kicker>Your power level</Kicker>
-        <motion.p initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", delay: 0.2 }} className="font-display text-6xl sm:text-8xl mt-6 text-lime leading-[0.95]">
+        <motion.p initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", delay: 0.2 }} className="font-display text-[min(72px,17cqw)] mt-6 text-lime leading-[0.95]">
           {w.powerLevel.title}
         </motion.p>
         <p className="mt-6 text-2xl opacity-80">{w.powerLevel.tagline}</p>
@@ -301,36 +305,70 @@ function buildSlides(
   return slides;
 }
 
+/** Where the "next slide" sticker sits; the next slide grows out of it. */
+const STICKER = { x: "36%", y: "40%", scale: 0.16, rotate: -12 };
+const EASE_WIPE = [0.76, 0, 0.24, 1] as const;
+
+/** Reveal each top-level element of a slide one after another (fade, rise, unblur). */
+function Reveal({ node, delay }: { node: React.ReactNode; delay: number }) {
+  const el = node as React.ReactElement<{ children?: React.ReactNode }> | null;
+  const kids = el && typeof el === "object" && "type" in el && el.type === Fragment ? Children.toArray(el.props.children) : [node];
+  return (
+    <>
+      {kids.map((k, idx) => (
+        <motion.div
+          key={idx}
+          initial={{ opacity: 0, y: 26, filter: "blur(6px)" }}
+          animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+          transition={{ delay: delay + idx * 0.11, duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+        >
+          {k}
+        </motion.div>
+      ))}
+    </>
+  );
+}
+
 export function StoryViewer({
   w,
   instructor,
   onSelectInstructor,
   onDone,
+  startAt = "first",
 }: {
   w: Wrapped;
   instructor: string | null;
   onSelectInstructor: (name: string | null) => void;
   onDone: () => void;
+  startAt?: "first" | "last";
 }) {
-  const [i, setI] = useState(0);
+  const [[i, dir], setPos] = useState<[number, number]>([0, 1]);
   const [paused, setPaused] = useState(false);
   const [progress, setProgress] = useState(0);
   const elapsed = useRef(0);
   const totalSlidesRef = useRef(0);
   const pauseAutoRef = useRef(false);
+  const lastNav = useRef(0);
 
-  const go = useCallback((d: number) => {
-    setI((cur) => {
-      const n = cur + d;
-      if (n >= totalSlidesRef.current) {
-        onDone();
-        return cur;
-      }
-      return Math.max(0, n);
-    });
-    elapsed.current = 0;
-    setProgress(0);
-  }, [onDone]);
+  const go = useCallback(
+    (d: number) => {
+      // Ignore taps while a transition is still running.
+      const now = performance.now();
+      if (now - lastNav.current < 420) return;
+      lastNav.current = now;
+      setPos(([cur]) => {
+        const n = cur + d;
+        if (n >= totalSlidesRef.current) {
+          onDone();
+          return [cur, d];
+        }
+        return [Math.max(0, n), d];
+      });
+      elapsed.current = 0;
+      setProgress(0);
+    },
+    [onDone],
+  );
 
   const slides = useMemo(
     () =>
@@ -347,6 +385,10 @@ export function StoryViewer({
   );
   totalSlidesRef.current = slides.length;
   pauseAutoRef.current = slides[i]?.key === "instructor";
+
+  useEffect(() => {
+    if (startAt === "last") setPos([totalSlidesRef.current - 1, -1]);
+  }, [startAt]);
 
   // Autoplay timer (pauses while the user holds the screen or the tab is hidden).
   useEffect(() => {
@@ -377,46 +419,77 @@ export function StoryViewer({
   }, [go, onDone]);
 
   const s = slides[i];
+  const nextSlide = slides[i + 1];
   const downAt = useRef(0);
 
+  const variants = {
+    // Forward: the new slide grows out of the sticker. Back: it is already underneath.
+    enter: (d: number) => (d > 0 ? { ...STICKER, borderRadius: 120 } : { x: 0, y: 0, scale: 1, rotate: 0, borderRadius: 0 }),
+    center: { x: 0, y: 0, scale: 1, rotate: 0, borderRadius: 0, filter: "brightness(1)", transition: { duration: 0.7, ease: EASE_WIPE } },
+    // Forward: recede and dim while it is covered (it must animate *something*, or
+    // framer-motion finishes the exit instantly and the slide vanishes). Back: shrink
+    // back into the sticker.
+    exit: (d: number) =>
+      d > 0
+        ? { scale: 0.94, filter: "brightness(0.7)", transition: { duration: 0.7, ease: EASE_WIPE } }
+        : { ...STICKER, borderRadius: 120, transition: { duration: 0.6, ease: EASE_WIPE } },
+  };
+
   return (
-    <div className="fixed inset-0 z-50 select-none transition-colors duration-500" style={{ background: s.bg, color: s.fg }}>
-      <div className="absolute top-0 inset-x-0 z-10 px-3 pt-3 flex gap-1.5 mx-auto max-w-xl">
-        {slides.map((sl, j) => (
-          <div key={sl.key} className="h-1 flex-1 rounded-full overflow-hidden" style={{ background: `color-mix(in srgb, ${s.fg} 25%, transparent)` }}>
-            <div className="h-full" style={{ background: s.fg, width: `${j < i ? 100 : j === i ? progress * 100 : 0}%` }} />
-          </div>
-        ))}
-      </div>
-      <div className="absolute top-6 inset-x-0 z-10 px-4 flex justify-between items-center mx-auto max-w-xl font-mono text-xs tracking-mono">
-        <span className="opacity-70">LEETCODE WRAPPED {w.year}</span>
-        <button onClick={onDone} className="rounded-full border-2 px-3 py-1.5" style={{ borderColor: s.fg }}>SKIP →</button>
-      </div>
-
-      <div
-        className="absolute inset-0 cursor-pointer"
-        onPointerDown={() => { downAt.current = Date.now(); setPaused(true); }}
-        onPointerUp={(e) => {
-          setPaused(false);
-          if (Date.now() - downAt.current > 350) return; // long press = pause only
-          const x = e.clientX / window.innerWidth;
-          go(x < 0.3 ? -1 : 1);
-        }}
-        onPointerLeave={() => setPaused(false)}
-      />
-
-      <AnimatePresence mode="wait">
+    <Stage fixed onPrev={() => go(-1)} onNext={() => go(1)} prevDisabled={i === 0}>
+      <AnimatePresence initial={false} custom={dir}>
         <motion.div
           key={s.key}
-          initial={{ opacity: 0, y: 24 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -24 }}
-          transition={{ duration: 0.35 }}
-          className="pointer-events-none relative h-full mx-auto max-w-xl px-7 flex flex-col justify-center"
+          custom={dir}
+          variants={variants}
+          initial="enter"
+          animate="center"
+          exit="exit"
+          className="absolute inset-0 overflow-hidden"
+          style={{ background: s.bg, color: s.fg, zIndex: i + 1 }}
         >
-          {s.render(true)}
+          <div className="pointer-events-none relative h-full px-7 flex flex-col justify-center">
+            <Reveal node={s.render(true)} delay={dir > 0 ? 0.5 : 0.25} />
+          </div>
+
+          {nextSlide && (
+            <motion.div
+              aria-hidden
+              className="pointer-events-none absolute bottom-7 right-6 w-16 h-16 rounded-[14px] border-2"
+              style={{ background: nextSlide.bg, borderColor: s.fg, boxShadow: `4px 4px 0 0 ${s.fg === "#fff" ? "rgba(255,255,255,0.85)" : "#0d0d0d"}` }}
+              initial={{ opacity: 0, scale: 0.4, rotate: 20 }}
+              animate={{ opacity: 1, scale: 1, rotate: [-12, -6, -12], y: [0, -6, 0] }}
+              transition={{
+                opacity: { delay: 0.9, duration: 0.3 },
+                scale: { delay: 0.9, type: "spring", stiffness: 260, damping: 16 },
+                rotate: { delay: 1.2, duration: 3.2, repeat: Infinity, ease: "easeInOut" },
+                y: { delay: 1.2, duration: 3.2, repeat: Infinity, ease: "easeInOut" },
+              }}
+            />
+          )}
         </motion.div>
       </AnimatePresence>
-    </div>
+
+      <ProgressBars count={slides.length} index={i} progress={progress} color={s.fg} />
+      <div className="absolute top-7 inset-x-0 z-30 px-4 flex justify-between items-center font-mono text-[10px] tracking-mono" style={{ color: s.fg }}>
+        <span className="opacity-75">LEETCODE WRAPPED {w.year}</span>
+        <button onClick={onDone} className="cursor-pointer rounded-full border px-3 py-1" style={{ borderColor: s.fg }}>SKIP →</button>
+      </div>
+
+      {/* Tap zones: left third goes back, the rest goes forward; holding pauses. */}
+      {s.key !== "instructor" && (
+        <div
+          className="absolute inset-0 top-14 z-20 cursor-pointer"
+          onPointerDown={() => { downAt.current = Date.now(); setPaused(true); }}
+          onPointerUp={(e) => {
+            setPaused(false);
+            if (Date.now() - downAt.current > 350) return; // long press = pause only
+            const r = e.currentTarget.getBoundingClientRect();
+            go((e.clientX - r.left) / r.width < 0.3 ? -1 : 1);
+          }}
+          onPointerLeave={() => setPaused(false)}
+        />
+      )}
+    </Stage>
   );
 }

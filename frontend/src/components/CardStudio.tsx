@@ -1,17 +1,9 @@
 "use client";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toBlob } from "html-to-image";
-import {
-  Card,
-  CARD_H,
-  CARD_W,
-  ScaledCard,
-  STYLE_LABELS,
-  VARIANT_COLORS,
-  type CardStyle,
-} from "./cards";
-import { useElementWidth } from "@/hooks/useElementWidth";
+import { Card, CARD_H, CARD_W, ScaledCard, VARIANT_COLORS, type CardStyle } from "./cards";
+import { Confetti, Frame, ProgressBars } from "./Stage";
 import { rankLabel } from "@/lib/format";
 import { INSTRUCTORS } from "@/lib/instructors";
 import type { Wrapped } from "@/lib/types";
@@ -26,33 +18,84 @@ export function CardStudio({
   instructor = null,
   onChangeInstructor,
   onReplay,
+  onBack,
+  vsHref = "/#compare",
 }: {
   w: Wrapped;
   shareUrl: string;
   instructor?: string | null;
   onChangeInstructor?: (name: string | null) => void;
   onReplay?: () => void;
+  /** "← Back": return to the story, or (when absent) go home. */
+  onBack?: () => void;
+  vsHref?: string;
 }) {
   const [styleIdx, setStyleIdx] = useState(0);
-  const [variant, setVariant] = useState(0);
+  // Each style remembers its own colour while you swipe around.
+  const [variants, setVariants] = useState<Record<CardStyle, number>>({ bento: 0, og: 0, poster: 0, headline: 0 });
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const [dragX, setDragX] = useState(0);
+  const [burst, setBurst] = useState(0);
+  const [box, setBox] = useState({ w: 380, h: 820 });
 
   const cardRef = useRef<HTMLDivElement>(null);
-  const dragStart = useRef<{ x: number; y: number; active: boolean } | null>(null);
-  const [boxRef, boxW] = useElementWidth<HTMLDivElement>();
+  const frameRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const drag = useRef<{ x: number; left: number; moved: number } | null>(null);
+  const activeRef = useRef(0);
 
   const style = STYLES[styleIdx];
   const swatches = VARIANT_COLORS[style];
-  const safeVariant = variant % swatches.length;
-  const width = Math.min(boxW || CARD_W, CARD_W);
-  const scale = width / CARD_W;
+  const safeVariant = variants[style] % swatches.length;
+  const setVariant = (v: number) => setVariants((m) => ({ ...m, [style]: v }));
 
-  const selectStyle = (idx: number) => {
-    const next = (idx + STYLES.length) % STYLES.length;
-    setStyleIdx(next);
-    setVariant(0);
+  // Card size: as wide as the frame allows while leaving room for the controls.
+  const slideW = Math.max(180, Math.min(box.w * 0.76, ((box.h - 318) * CARD_W) / CARD_H, CARD_W));
+  const gap = 14;
+  const step = slideW + gap;
+
+  useLayoutEffect(() => {
+    const el = frameRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    setBox({ w: el.clientWidth, h: el.clientHeight });
+    return () => ro.disconnect();
+  }, []);
+
+  // Celebrate on arrival.
+  useEffect(() => {
+    const t = setTimeout(() => setBurst((b) => b + 1), 250);
+    return () => clearTimeout(t);
+  }, []);
+
+  /** Scale and fade cards by distance from the center, every scroll frame. */
+  const paint = useCallback(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const pos = track.scrollLeft / step;
+    itemRefs.current.forEach((el, idx) => {
+      if (!el) return;
+      const d = Math.min(1, Math.abs(idx - pos));
+      el.style.transform = `scale(${1 - d * 0.1})`;
+      el.style.opacity = `${1 - d * 0.5}`;
+    });
+    const nearest = Math.max(0, Math.min(STYLES.length - 1, Math.round(pos)));
+    if (nearest !== activeRef.current) {
+      activeRef.current = nearest;
+      setStyleIdx(nearest);
+      setBurst((b) => b + 1);
+    }
+  }, [step]);
+
+  useEffect(() => {
+    paint();
+  }, [paint, slideW]);
+
+  const scrollToIdx = (idx: number) => {
+    const next = Math.max(0, Math.min(STYLES.length - 1, idx));
+    trackRef.current?.scrollTo({ left: next * step, behavior: "smooth" });
   };
 
   const shareText = `My ${w.year} on LeetCode: ${w.yearStats.submissions} submissions, ${w.yearStats.longestStreak}-day streak, ${w.solved.total} solved. ${rankLabel(w)}.${instructor ? ` Learned DSA from ${instructor}.` : ""}`;
@@ -148,9 +191,8 @@ export function CardStudio({
 
   const xUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(shareUrl)}`;
   const liUrl = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`;
-  const btn = "cursor-pointer rounded-full border-[3px] border-ink px-5 py-3 font-display text-base active:scale-95 transition-transform disabled:opacity-60";
 
-  const mobileCardW = 248;
+  const edgePad = Math.max(0, (box.w - slideW) / 2);
 
   return (
     <>
@@ -161,280 +203,177 @@ export function CardStudio({
         </div>
       </div>
 
-      {/* MOBILE SWIPEABLE STUDIO */}
-      <div className="md:hidden fixed inset-0 z-40 bg-ink text-white flex flex-col justify-between overflow-y-auto px-4 pt-3 pb-5 select-none">
-        <div>
-          <div className="flex gap-1.5">
-            {Array.from({ length: 8 }).map((_, idx) => (
-              <div key={idx} className="h-1 flex-1 rounded-full bg-white/85" />
-            ))}
-          </div>
+      <div className="relative min-h-dvh bg-[#0b0b0b] flex items-center justify-center md:gap-7 select-none text-white">
+        <ArrowBtn dir="prev" onClick={() => scrollToIdx(styleIdx - 1)} disabled={styleIdx === 0} />
 
-          <div className="mt-3 flex items-center justify-between font-mono text-[11px] tracking-mono uppercase">
-            {onReplay ? (
-              <button type="button" onClick={onReplay} className="cursor-pointer text-white/85 hover:text-lime">
-                ← Back
-              </button>
-            ) : (
-              <Link href="/" className="text-white/85 hover:text-lime">← Home</Link>
-            )}
-            <span className="text-white/55">Swipe for styles</span>
-          </div>
-        </div>
+        <Frame ref={frameRef} style={{ background: "#0d0d0d" }}>
+          <ProgressBars count={8} index={8} progress={1} color="#ffffff" />
+          <Confetti burst={burst} />
 
-        {/* Horizontal Touch Carousel */}
-        <div
-          className="relative my-3 flex items-center justify-center overflow-hidden touch-pan-y"
-          onPointerDown={(e) => {
-            dragStart.current = { x: e.clientX, y: e.clientY, active: true };
-            setDragX(0);
-          }}
-          onPointerMove={(e) => {
-            if (!dragStart.current?.active) return;
-            const dx = e.clientX - dragStart.current.x;
-            setDragX(dx);
-          }}
-          onPointerUp={() => {
-            if (!dragStart.current?.active) return;
-            if (dragX < -45) selectStyle(styleIdx + 1);
-            else if (dragX > 45) selectStyle(styleIdx - 1);
-            dragStart.current = null;
-            setDragX(0);
-          }}
-          onPointerCancel={() => {
-            dragStart.current = null;
-            setDragX(0);
-          }}
-        >
-          <button
-            type="button"
-            aria-label="Previous style"
-            onClick={() => selectStyle(styleIdx - 1)}
-            className="cursor-pointer absolute left-0 z-10 w-8 h-8 rounded-full border border-white/25 bg-ink/80 flex items-center justify-center text-sm"
-          >
-            ←
-          </button>
-
-          <div
-            className="flex items-center justify-center transition-transform duration-200 ease-out"
-            style={{ transform: `translateX(${dragX * 0.45}px)` }}
-          >
-            <div className="rounded-[20px] overflow-hidden shadow-2xl border border-white/10">
-              <ScaledCard w={w} width={mobileCardW} style={style} variant={safeVariant} instructor={instructor} />
-            </div>
-          </div>
-
-          <button
-            type="button"
-            aria-label="Next style"
-            onClick={() => selectStyle(styleIdx + 1)}
-            className="cursor-pointer absolute right-0 z-10 w-8 h-8 rounded-full border border-white/25 bg-ink/80 flex items-center justify-center text-sm"
-          >
-            →
-          </button>
-        </div>
-
-        {/* Controls */}
-        <div className="flex flex-col items-center">
-          <div className="flex items-center gap-1.5">
-            {STYLES.map((s, idx) => (
-              <button
-                key={s}
-                type="button"
-                aria-label={STYLE_LABELS[s]}
-                onClick={() => selectStyle(idx)}
-                className={`cursor-pointer h-1.5 rounded-full transition-all ${
-                  idx === styleIdx ? "w-5 bg-white" : "w-1.5 bg-white/30"
-                }`}
-              />
-            ))}
-          </div>
-          <p className="mt-2 font-mono text-[11px] tracking-mono uppercase text-white/75">{style}</p>
-
-          {/* Circular Color Swatches */}
-          {swatches.length > 1 && (
-            <div className="mt-3 flex items-center justify-center gap-3">
-              {swatches.map((hex, idx) => (
-                <button
-                  key={hex + idx}
-                  type="button"
-                  aria-label={`Color ${idx + 1}`}
-                  onClick={() => setVariant(idx)}
-                  className={`cursor-pointer w-7 h-7 rounded-full border transition-transform active:scale-90 ${
-                    safeVariant === idx ? "ring-2 ring-white ring-offset-2 ring-offset-ink scale-110 border-white" : "border-white/25"
-                  }`}
-                  style={{ backgroundColor: hex }}
-                />
-              ))}
-            </div>
-          )}
-
-          {/* Compact Mentor Switcher */}
-          {onChangeInstructor && (
-            <div className="mt-3 w-full flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-              {INSTRUCTORS.slice(0, 4).map((inst) => (
-                <button
-                  key={inst.id}
-                  type="button"
-                  onClick={() => onChangeInstructor(instructor === inst.name ? null : inst.name)}
-                  className={`cursor-pointer shrink-0 rounded-full border px-2.5 py-1 font-mono text-[10px] ${
-                    instructor === inst.name ? "border-lime bg-lime text-ink font-bold" : "border-white/20 text-white/80"
-                  }`}
-                >
-                  {inst.name}
-                </button>
-              ))}
-              {instructor && (
-                <button
-                  type="button"
-                  onClick={() => onChangeInstructor(null)}
-                  className="cursor-pointer shrink-0 font-mono text-[10px] text-white/55 underline px-1"
-                >
-                  Clear
-                </button>
+          <div className="absolute inset-0 flex flex-col pt-7 pb-4">
+            <div className="px-4 flex items-center justify-between font-mono text-[10px] tracking-mono uppercase">
+              {onBack ? (
+                <button type="button" onClick={onBack} className="cursor-pointer text-white/85 hover:text-lime">← Back</button>
+              ) : (
+                <Link href="/" className="text-white/85 hover:text-lime">← Home</Link>
               )}
+              <span className="text-white/55">Swipe for styles</span>
             </div>
-          )}
 
-          {/* Primary Actions */}
-          <div className="mt-3 w-full grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={nativeShare}
-              disabled={busy}
-              className="cursor-pointer rounded-full bg-lime text-ink font-display text-base py-3 active:scale-95 transition-transform disabled:opacity-60"
+            {/* Carousel: native scroll-snap (touch, trackpad) plus mouse drag. */}
+            <div
+              ref={trackRef}
+              onScroll={() => requestAnimationFrame(paint)}
+              onPointerDown={(e) => {
+                if (e.pointerType !== "mouse" || !trackRef.current) return;
+                drag.current = { x: e.clientX, left: trackRef.current.scrollLeft, moved: 0 };
+                trackRef.current.style.scrollSnapType = "none";
+                trackRef.current.setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                if (!drag.current || !trackRef.current) return;
+                const dx = e.clientX - drag.current.x;
+                drag.current.moved = Math.max(drag.current.moved, Math.abs(dx));
+                trackRef.current.scrollLeft = drag.current.left - dx;
+              }}
+              onPointerUp={(e) => {
+                const t = trackRef.current;
+                const d = drag.current;
+                drag.current = null;
+                if (!t || !d) return;
+                const dx = e.clientX - d.x;
+                // A flick moves one card even if it didn't reach halfway.
+                const from = Math.round(d.left / step);
+                const target = Math.abs(dx) > 40 ? from + (dx < 0 ? 1 : -1) : Math.round(t.scrollLeft / step);
+                scrollToIdx(target);
+                setTimeout(() => { if (t) t.style.scrollSnapType = ""; }, 450);
+              }}
+              className="mt-3 flex-1 min-h-0 flex items-center overflow-x-auto overflow-y-hidden snap-x snap-mandatory no-scrollbar cursor-grab active:cursor-grabbing"
+              style={{ gap, paddingInline: edgePad, scrollPaddingInline: edgePad }}
             >
-              {busy ? "Rendering…" : "Share"}
-            </button>
-            <button
-              type="button"
-              onClick={download}
-              disabled={busy}
-              className="cursor-pointer rounded-full border-2 border-white/40 text-white font-display text-base py-3 active:scale-95 transition-transform disabled:opacity-60"
-            >
-              {busy ? "Saving…" : "Save image"}
-            </button>
-          </div>
-
-          <div className="mt-2.5 flex flex-wrap justify-center gap-2 text-[11px] font-mono">
-            <button type="button" onClick={instaStory} disabled={busy} className="cursor-pointer rounded-full border border-white/20 px-3 py-1 text-white/85">
-              Insta Story
-            </button>
-            <a href={xUrl} target="_blank" rel="noopener noreferrer" className="rounded-full border border-white/20 px-3 py-1 text-white/85">
-              Post on X
-            </a>
-            <a href={liUrl} target="_blank" rel="noopener noreferrer" className="rounded-full border border-white/20 px-3 py-1 text-white/85">
-              LinkedIn
-            </a>
-            <button type="button" onClick={copy} className="cursor-pointer rounded-full border border-white/20 px-3 py-1 text-white/85">
-              Copy link
-            </button>
-          </div>
-
-          {note && <p aria-live="polite" className="mt-2 font-mono text-[11px] text-lime text-center">{note}</p>}
-
-          <div className="mt-3 w-full flex items-center justify-between font-mono text-[10px] tracking-mono uppercase text-white/65">
-            {onReplay ? (
-              <button type="button" onClick={onReplay} className="cursor-pointer hover:text-white">↺ Replay</button>
-            ) : <span />}
-            <Link href="/#compare" className="hover:text-white">Compare →</Link>
-            <Link href="/" className="text-lime">Make yours →</Link>
-          </div>
-        </div>
-      </div>
-
-      {/* DESKTOP STUDIO */}
-      <div className="hidden md:grid lg:grid-cols-[auto_1fr] gap-10 items-start">
-        <div ref={boxRef} className="w-full max-w-[360px] mx-auto relative">
-          <div className="rounded-[26px] overflow-hidden" style={{ width, height: CARD_H * scale, boxShadow: "8px 8px 0 0 #0d0d0d" }}>
-            <div style={{ transform: `scale(${scale})`, transformOrigin: "top left", width: CARD_W, height: CARD_H }}>
-              <Card w={w} style={style} variant={safeVariant} instructor={instructor} rounded={false} />
-            </div>
-          </div>
-        </div>
-
-        <div>
-          <p className="font-mono tracking-mono text-sm text-ink/60">YOUR CARD</p>
-          <h2 className="font-display text-4xl sm:text-5xl mt-2 leading-tight">Pick a style. Share it.</h2>
-
-          <div className="mt-8 flex flex-wrap items-center gap-3" role="tablist" aria-label="Card style">
-            {STYLES.map((s, idx) => (
-              <button
-                key={s}
-                role="tab"
-                aria-selected={style === s}
-                onClick={() => selectStyle(idx)}
-                className={`cursor-pointer rounded-full border-2 border-ink px-4 py-2 font-mono tracking-mono text-xs uppercase ${style === s ? "bg-ink text-lime" : "bg-white"}`}
-              >
-                {STYLE_LABELS[s]}
-              </button>
-            ))}
-          </div>
-
-          {swatches.length > 1 && (
-            <div className="mt-4 flex items-center gap-2.5">
-              <span className="font-mono tracking-mono text-xs text-ink/60 uppercase mr-1">Colour:</span>
-              {swatches.map((hex, idx) => (
-                <button
-                  key={hex + idx}
-                  type="button"
-                  aria-label={`Color ${idx + 1}`}
-                  onClick={() => setVariant(idx)}
-                  className={`cursor-pointer w-7 h-7 rounded-full border-2 border-ink transition-transform hover:scale-110 ${
-                    safeVariant === idx ? "ring-2 ring-ink ring-offset-2 ring-offset-paper scale-110" : ""
-                  }`}
-                  style={{ backgroundColor: hex }}
-                />
+              {STYLES.map((st, idx) => (
+                <div
+                  key={st}
+                  ref={(el) => { itemRefs.current[idx] = el; }}
+                  className="snap-center shrink-0 rounded-[18px] overflow-hidden shadow-[0_18px_40px_rgba(0,0,0,0.5)] will-change-transform"
+                  style={{ width: slideW, transition: "transform 80ms linear, opacity 80ms linear" }}
+                  onClick={() => idx !== styleIdx && scrollToIdx(idx)}
+                >
+                  <ScaledCard
+                    w={w}
+                    width={slideW}
+                    style={st}
+                    variant={variants[st] % VARIANT_COLORS[st].length}
+                    instructor={instructor}
+                  />
+                </div>
               ))}
             </div>
-          )}
 
-          {onChangeInstructor && (
-            <div className="mt-5 flex flex-wrap items-center gap-2">
-              <span className="font-mono tracking-mono text-xs text-ink/60 uppercase mr-1">DSA Mentor:</span>
-              {INSTRUCTORS.slice(0, 4).map((inst) => (
-                <button
-                  key={inst.id}
-                  type="button"
-                  onClick={() => onChangeInstructor(instructor === inst.name ? null : inst.name)}
-                  className={`cursor-pointer rounded-full border-2 border-ink px-3 py-1 font-mono text-xs ${
-                    instructor === inst.name ? "bg-ink text-lime" : "bg-white"
-                  }`}
-                >
-                  {inst.name}
-                </button>
-              ))}
-              {instructor && (
-                <button
-                  type="button"
-                  onClick={() => onChangeInstructor(null)}
-                  className="cursor-pointer font-mono text-xs text-ink/55 underline ml-1"
-                >
-                  Clear
-                </button>
+            <div className="px-4 flex flex-col items-center">
+              <div className="mt-3 flex items-center gap-1.5">
+                {STYLES.map((st, idx) => (
+                  <button
+                    key={st}
+                    type="button"
+                    aria-label={st}
+                    onClick={() => scrollToIdx(idx)}
+                    className={`cursor-pointer h-1.5 rounded-full transition-all duration-300 ${idx === styleIdx ? "w-5 bg-white" : "w-1.5 bg-white/30"}`}
+                  />
+                ))}
+              </div>
+              <p className="mt-1.5 font-mono text-[10px] tracking-mono uppercase text-white/70">{style}</p>
+
+              <div className="mt-3 h-8 flex items-center justify-center gap-2.5">
+                {swatches.map((hex, idx) => (
+                  <button
+                    key={hex + idx}
+                    type="button"
+                    aria-label={`Color ${idx + 1}`}
+                    onClick={() => setVariant(idx)}
+                    className={`cursor-pointer w-6 h-6 rounded-full border transition-all duration-200 hover:scale-110 active:scale-90 ${
+                      safeVariant === idx ? "ring-2 ring-white ring-offset-2 ring-offset-[#0d0d0d] scale-110 border-white" : "border-white/25"
+                    }`}
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+              </div>
+
+              {onChangeInstructor && (
+                // w-max + mx-auto: centered when it fits, scrollable from the first chip when it doesn't.
+                <div className="mt-2 w-full overflow-x-auto no-scrollbar">
+                  <div className="w-max mx-auto flex items-center gap-1.5">
+                  {INSTRUCTORS.slice(0, 4).map((inst) => (
+                    <button
+                      key={inst.id}
+                      type="button"
+                      onClick={() => onChangeInstructor(instructor === inst.name ? null : inst.name)}
+                      className={`cursor-pointer shrink-0 rounded-full border px-2.5 py-0.5 font-mono text-[10px] transition-colors ${
+                        instructor === inst.name ? "border-lime bg-lime text-ink font-bold" : "border-white/20 text-white/75 hover:border-white/50"
+                      }`}
+                    >
+                      {inst.name}
+                    </button>
+                  ))}
+                  </div>
+                </div>
               )}
+
+              <div className="mt-3 w-full grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={nativeShare}
+                  disabled={busy}
+                  className="cursor-pointer rounded-full bg-lime text-ink font-display text-sm py-2.5 transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-60"
+                >
+                  {busy ? "Rendering…" : "Share"}
+                </button>
+                <button
+                  type="button"
+                  onClick={download}
+                  disabled={busy}
+                  className="cursor-pointer rounded-full border border-white/45 text-white font-display text-sm py-2.5 transition-transform hover:scale-[1.02] hover:border-white active:scale-95 disabled:opacity-60"
+                >
+                  {busy ? "Saving…" : "Save image"}
+                </button>
+              </div>
+
+              <div className="mt-2 flex flex-wrap justify-center gap-1.5 text-[10px] font-mono">
+                <button type="button" onClick={instaStory} disabled={busy} className="cursor-pointer rounded-full border border-white/15 px-2.5 py-0.5 text-white/75 hover:text-white">Insta Story</button>
+                <a href={xUrl} target="_blank" rel="noopener noreferrer" className="rounded-full border border-white/15 px-2.5 py-0.5 text-white/75 hover:text-white">Post on X</a>
+                <a href={liUrl} target="_blank" rel="noopener noreferrer" className="rounded-full border border-white/15 px-2.5 py-0.5 text-white/75 hover:text-white">LinkedIn</a>
+                <button type="button" onClick={copy} className="cursor-pointer rounded-full border border-white/15 px-2.5 py-0.5 text-white/75 hover:text-white">Copy link</button>
+              </div>
+
+              <p aria-live="polite" className="mt-1 h-4 font-mono text-[10px] text-lime text-center">{note}</p>
+
+              <div className="mt-1 w-full flex items-center justify-between font-mono text-[10px] tracking-mono uppercase text-white/60">
+                {onReplay ? (
+                  <button type="button" onClick={onReplay} className="cursor-pointer hover:text-white">↺ Replay</button>
+                ) : <span />}
+                <a href={vsHref} className="hover:text-white">VS a friend →</a>
+                <Link href="/" className="text-lime">Make yours →</Link>
+              </div>
             </div>
-          )}
-
-          <div className="mt-8 flex flex-wrap gap-3">
-            <button onClick={download} disabled={busy} className={`${btn} bg-ink text-lime`}>{busy ? "Rendering…" : "Download PNG ↓"}</button>
-            <button onClick={nativeShare} disabled={busy} className={`${btn} bg-lime`}>Share</button>
-            <a href={xUrl} target="_blank" rel="noopener noreferrer" className={`${btn} bg-white`}>Post on X</a>
-            <button onClick={instaStory} disabled={busy} className={`${btn} bg-white`}>Insta Story</button>
-            <a href={liUrl} target="_blank" rel="noopener noreferrer" className={`${btn} bg-white`}>LinkedIn</a>
-            <button onClick={copy} className={`${btn} bg-white`}>Copy link</button>
           </div>
-          <p aria-live="polite" className="mt-4 h-6 font-mono text-sm">{note}</p>
+        </Frame>
 
-          {onReplay && (
-            <button onClick={onReplay} className="cursor-pointer mt-2 font-mono tracking-mono text-sm border-b-2 border-ink pb-1">↺ REPLAY STORY</button>
-          )}
-          <p className="mt-8 text-sm text-ink/55 max-w-md">
-            Images export at 1080×1920, the size for Instagram and WhatsApp stories. Data comes from your public
-            LeetCode profile and is refreshed every few hours.
-          </p>
-        </div>
+        <ArrowBtn dir="next" onClick={() => scrollToIdx(styleIdx + 1)} disabled={styleIdx === STYLES.length - 1} />
       </div>
     </>
+  );
+}
+
+function ArrowBtn({ dir, onClick, disabled }: { dir: "prev" | "next"; onClick: () => void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      aria-label={dir === "prev" ? "Previous style" : "Next style"}
+      onClick={onClick}
+      disabled={disabled}
+      className="hidden md:flex cursor-pointer w-12 h-12 shrink-0 rounded-full border border-white/40 text-white/90 items-center justify-center text-xl transition-all duration-200 hover:border-white hover:scale-105 active:scale-95 disabled:opacity-25 disabled:cursor-default disabled:hover:scale-100"
+    >
+      {dir === "prev" ? "←" : "→"}
+    </button>
   );
 }

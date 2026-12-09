@@ -11,3 +11,10 @@ backend/data/
 *.db
 *.db-shm
 *.db-wal
+
+# Zero-downtime deploy (deploy/deploy.ps1)
+frontend/.next-*/
+backend/bin/
+deploy/.state.json
+deploy/.pm2-*.json
+deploy/api.env.local.json

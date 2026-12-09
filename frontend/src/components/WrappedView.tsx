@@ -6,7 +6,7 @@ import type { Wrapped } from "@/lib/types";
 import { StoryViewer } from "./StoryViewer";
 import { CardStudio } from "./CardStudio";
 import { CompareForm } from "./CompareForm";
-import { Logo } from "./Logo";
+import { Frame } from "./Stage";
 
 type State =
   | { kind: "loading" }
@@ -26,6 +26,9 @@ export function WrappedView({
 }) {
   const [state, setState] = useState<State>(demo ? { kind: "ready", w: demo } : { kind: "loading" });
   const [phase, setPhase] = useState<"story" | "card">(startOnCard ? "card" : "story");
+  const [storyStart, setStoryStart] = useState<"first" | "last">("first");
+  // Arrived straight on the card (?card=1): "Back" goes home instead of into the story.
+  const [cameFromStory, setCameFromStory] = useState(!startOnCard);
   const [instructor, setInstructor] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [shareUrl, setShareUrl] = useState("");
@@ -84,7 +87,19 @@ export function WrappedView({
     };
   }, [username, year, demo, attempt]);
 
-  const done = useCallback(() => setPhase("card"), []);
+  const done = useCallback(() => {
+    setCameFromStory(true);
+    setPhase("card");
+    window.scrollTo(0, 0);
+  }, []);
+  const replay = useCallback(() => {
+    setStoryStart("first");
+    setPhase("story");
+  }, []);
+  const back = useCallback(() => {
+    setStoryStart("last");
+    setPhase("story");
+  }, []);
 
   if (state.kind === "loading") return <Loading year={year ?? new Date().getFullYear()} username={username} note={busyNote} />;
   if (state.kind === "error") return <ErrorView {...state} retry={() => setAttempt((a) => a + 1)} />;
@@ -92,18 +107,29 @@ export function WrappedView({
   const w = state.w;
   return (
     <>
-      {phase === "story" && <StoryViewer w={w} instructor={instructor} onSelectInstructor={updateInstructor} onDone={done} />}
+      {phase === "story" && (
+        <StoryViewer
+          key={storyStart}
+          w={w}
+          instructor={instructor}
+          onSelectInstructor={updateInstructor}
+          onDone={done}
+          startAt={storyStart}
+        />
+      )}
       <main className="min-h-dvh">
-        <header className="mx-auto max-w-6xl px-5 pt-8 flex items-center justify-between">
-          <Logo />
-          <Link href="/" className="font-mono tracking-mono text-sm">NEW →</Link>
-        </header>
-        <section className="mx-auto max-w-6xl px-5 py-12">
-          <CardStudio w={w} shareUrl={shareUrl} instructor={instructor} onChangeInstructor={updateInstructor} onReplay={() => setPhase("story")} />
-        </section>
+        <CardStudio
+          w={w}
+          shareUrl={shareUrl}
+          instructor={instructor}
+          onChangeInstructor={updateInstructor}
+          onReplay={replay}
+          onBack={cameFromStory ? back : undefined}
+          vsHref={demo ? "/#compare" : "#vs"}
+        />
         {!demo && (
-          <section className="mx-auto max-w-6xl px-5 pb-20">
-            <div className="border-t border-ink/15 pt-12">
+          <section id="vs" className="mx-auto max-w-6xl px-5 py-20">
+            <div>
               <p className="font-mono tracking-mono text-ink/60">HEAD TO HEAD</p>
               <p className="mt-2 text-xl text-ink/70">See how your {w.year} stacks up against a friend.</p>
               <div className="mt-6 max-w-3xl"><CompareForm defaultA={w.username} /></div>
@@ -117,17 +143,23 @@ export function WrappedView({
 
 function Loading({ year, username, note }: { year: number; username: string; note: string | null }) {
   return (
-    <main className="fixed inset-0 bg-ink text-white grid place-items-center px-6" aria-busy>
-      <div className="text-center">
-        <div className="flex justify-center gap-1.5 mb-10">
-          {Array.from({ length: 7 }, (_, i) => (
-            <span key={i} className="pulse-dot w-4 h-4 rounded-[3px] bg-lime" style={{ animationDelay: `${i * 0.15}s` }} />
-          ))}
+    <main className="fixed inset-0 z-50 bg-[#0b0b0b] text-white flex items-center justify-center" aria-busy>
+      <Frame style={{ background: "#0d0d0d" }}>
+        <div className="absolute inset-0 px-7 flex flex-col justify-center">
+          <div className="grid grid-cols-6 gap-1.5 w-40">
+            {Array.from({ length: 24 }, (_, i) => (
+              <span
+                key={i}
+                className="pulse-dot aspect-square rounded-[4px]"
+                style={{ animationDelay: `${(i * 0.37) % 2.2}s`, background: ["#1f2a1f", "#3ddc5a", "#16a34a", "#d4ff3a"][(i * 7) % 4] }}
+              />
+            ))}
+          </div>
+          <p className="mt-10 font-mono text-[10px] tracking-mono text-lime uppercase">Fetching {year} · @{username}</p>
+          <p className="mt-2 font-display text-[min(40px,10cqw)] leading-[1.02]">Crunching your {year}…</p>
+          {note && <p className="mt-4 text-sm text-lime">{note}</p>}
         </div>
-        <p className="font-display text-4xl sm:text-5xl">Crunching your {year}…</p>
-        <p className="font-mono mt-4 text-white/60">@{username}</p>
-        {note && <p className="mt-6 text-lime">{note}</p>}
-      </div>
+      </Frame>
     </main>
   );
 }
