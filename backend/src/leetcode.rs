@@ -13,6 +13,8 @@ use crate::{
     proxy::{PoolError, ProxyPool},
 };
 
+/// `{CALENDAR}` is replaced with the calendar selection, or with nothing for users who
+/// keep their submission calendar private (see [`LeetCodeClient::fetch`]).
 const QUERY: &str = r#"
 query wrapped($username: String!, $year: Int) {
   matchedUser(username: $username) {
@@ -25,7 +27,7 @@ query wrapped($username: String!, $year: Int) {
       intermediate { tagName problemsSolved }
       fundamental { tagName problemsSolved }
     }
-    userCalendar(year: $year) { activeYears streak totalActiveDays submissionCalendar }
+    {CALENDAR}
   }
   userContestRanking(username: $username) {
     attendedContestsCount rating globalRanking topPercentage
@@ -34,6 +36,17 @@ query wrapped($username: String!, $year: Int) {
     attended rating contest { title startTime }
   }
 }"#;
+
+const CALENDAR: &str = "userCalendar(year: $year) { activeYears streak totalActiveDays submissionCalendar }";
+
+fn query(with_calendar: bool) -> String {
+    if with_calendar {
+        QUERY.replace("{CALENDAR}", CALENDAR)
+    } else {
+        // GraphQL rejects a declared-but-unused variable, so drop `$year` too.
+        QUERY.replace("{CALENDAR}", "").replace(", $year: Int", "")
+    }
+}
 
 // ---------- raw types (shape of LeetCode's response) ----------
 
@@ -48,6 +61,17 @@ pub struct GqlResponse {
 pub struct GqlError {
     #[serde(default)]
     pub message: String,
+    #[serde(default)]
+    pub path: Vec<serde_json::Value>,
+}
+
+impl GqlError {
+    /// LeetCode refuses `userCalendar` for users with a private calendar. GraphQL then
+    /// nulls the whole `matchedUser`, which would otherwise look like a missing user.
+    fn is_private_calendar(&self) -> bool {
+        self.path.iter().any(|p| p.as_str() == Some("userCalendar"))
+            || self.message.to_lowercase().contains("calendar")
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -202,7 +226,20 @@ impl LeetCodeClient {
     /// - `Paused` right away when every exit is cooling down (callers serve cached data).
     /// - `Busy` after waiting `queue_wait` for a free slot.
     /// - Otherwise the pool rotates exits and retries with backoff (see proxy.rs).
+    /// - Users with a private submission calendar get a second query without the calendar,
+    ///   so they still get a wrap (minus the year heatmap stats).
     pub async fn fetch(&self, username: &str, year: i32) -> Result<RawProfile, FetchError> {
+        let parsed = self.send(username, year, true).await?;
+        let private_calendar = parsed.data.as_ref().map_or(true, |d| d.matched_user.is_none())
+            && parsed.errors.iter().any(GqlError::is_private_calendar);
+        if private_calendar {
+            tracing::info!(username, "private calendar; refetching without it");
+            return interpret(self.send(username, year, false).await?);
+        }
+        interpret(parsed)
+    }
+
+    async fn send(&self, username: &str, year: i32, with_calendar: bool) -> Result<GqlResponse, FetchError> {
         if let Some(secs) = self.pool.all_cooling() {
             return Err(FetchError::Paused(secs));
         }
@@ -213,7 +250,12 @@ impl LeetCodeClient {
         };
         self.pace().await;
 
-        let body = json!({ "query": QUERY, "variables": { "username": username, "year": year } });
+        let variables = if with_calendar {
+            json!({ "username": username, "year": year })
+        } else {
+            json!({ "username": username })
+        };
+        let body = json!({ "query": query(with_calendar), "variables": variables });
         let resp = self
             .pool
             .execute(|client| {
@@ -236,9 +278,7 @@ impl LeetCodeClient {
         if resp.attempts > 1 {
             tracing::info!(via = %resp.via, attempts = resp.attempts, "LeetCode request succeeded after rotating");
         }
-        let parsed: GqlResponse =
-            serde_json::from_slice(&resp.body).map_err(|e| FetchError::Upstream(format!("decode: {e}")))?;
-        interpret(parsed)
+        serde_json::from_slice(&resp.body).map_err(|e| FetchError::Upstream(format!("decode: {e}")))
     }
 }
 
@@ -282,6 +322,19 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(interpret(resp), Err(FetchError::NotFound)));
+    }
+
+    #[test]
+    fn private_calendar_is_detected() {
+        let resp: GqlResponse = serde_json::from_str(
+            r#"{"data":{"matchedUser":null,"userContestRanking":null,"userContestRankingHistory":[]},
+                "errors":[{"message":"no permission to check the calendar.","path":["matchedUser","userCalendar"]}]}"#,
+        )
+        .unwrap();
+        assert!(resp.errors.iter().any(GqlError::is_private_calendar));
+        assert!(!query(false).contains("userCalendar"));
+        assert!(!query(false).contains("$year"));
+        assert!(query(true).contains("userCalendar"));
     }
 
     #[test]
