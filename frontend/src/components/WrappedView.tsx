@@ -9,6 +9,8 @@ import { CardView } from "./CardView";
 import { CompareForm } from "./CompareForm";
 import { Frame } from "./Stage";
 
+const MIN_LOADING_MS = 3000;
+
 type State =
   | { kind: "loading" }
   | { kind: "error"; status: number; message: string }
@@ -36,6 +38,14 @@ export function WrappedView({
   const [shareUrl, setShareUrl] = useState("");
   const [busyNote, setBusyNote] = useState<string | null>(null);
   const busyRetries = useRef(0);
+  // The loading screen always plays for at least MIN_LOADING_MS, even when the data is instant.
+  const [minWaitDone, setMinWaitDone] = useState(false);
+
+  useEffect(() => {
+    setMinWaitDone(false);
+    const t = setTimeout(() => setMinWaitDone(true), MIN_LOADING_MS);
+    return () => clearTimeout(t);
+  }, [username, year]);
 
   useEffect(() => {
     setShareUrl(window.location.href.split("#")[0].split("?")[0]);
@@ -103,7 +113,7 @@ export function WrappedView({
     setPhase("story");
   }, []);
 
-  if (state.kind === "loading") return <Loading year={year ?? new Date().getFullYear()} username={username} note={busyNote} />;
+  if (state.kind === "loading" || !minWaitDone) return <Loading year={year ?? new Date().getFullYear()} username={username} note={busyNote} />;
   if (state.kind === "error") return <ErrorView {...state} retry={() => setAttempt((a) => a + 1)} />;
 
   const w = state.w;
