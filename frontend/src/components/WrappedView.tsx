@@ -5,6 +5,7 @@ import { ApiError, fetchWrapped } from "@/lib/api";
 import type { Wrapped } from "@/lib/types";
 import { StoryViewer } from "./StoryViewer";
 import { CardStudio } from "./CardStudio";
+import { CardView } from "./CardView";
 import { CompareForm } from "./CompareForm";
 import { Frame } from "./Stage";
 
@@ -25,7 +26,8 @@ export function WrappedView({
   startOnCard?: boolean;
 }) {
   const [state, setState] = useState<State>(demo ? { kind: "ready", w: demo } : { kind: "loading" });
-  const [phase, setPhase] = useState<"story" | "card">(startOnCard ? "card" : "story");
+  // "view": someone else's card opened from the home page, view only.
+  const [phase, setPhase] = useState<"story" | "card" | "view">(startOnCard ? "view" : "story");
   const [storyStart, setStoryStart] = useState<"first" | "last">("first");
   // Arrived straight on the card (?card=1): "Back" goes home instead of into the story.
   const [cameFromStory, setCameFromStory] = useState(!startOnCard);
@@ -105,6 +107,7 @@ export function WrappedView({
   if (state.kind === "error") return <ErrorView {...state} retry={() => setAttempt((a) => a + 1)} />;
 
   const w = state.w;
+  if (phase === "view") return <CardView w={w} onWatchStory={replay} />;
   return (
     <>
       {phase === "story" && (

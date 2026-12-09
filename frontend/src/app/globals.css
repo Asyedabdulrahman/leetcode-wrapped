@@ -56,6 +56,8 @@ body {
 .marquee-reverse {
   animation: marquee 44s linear infinite reverse;
 }
+/* Hovering a row stops it so an avatar can be clicked. */
+.marquee:hover, .marquee-reverse:hover { animation-play-state: paused; }
 
 @media (prefers-reduced-motion: reduce) {
   .pulse-dot, .marquee, .marquee-reverse { animation: none; }
