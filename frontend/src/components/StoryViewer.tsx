@@ -19,11 +19,23 @@ interface Slide {
   render: (active: boolean) => React.ReactNode;
 }
 
+/** Side padding of a slide (px-7 on each side). */
+const SLIDE_PAD = 56;
+
+/**
+ * Largest font size (up to `max` px) at which `text` fits the slide's text width.
+ * Sized by its longest word (it may wrap between words); `em` is the display font's
+ * average glyph width in ems, kept generous so wide words never spill past the edge.
+ */
+function fit(text: string, max: number, em = 0.7): string {
+  const longest = Math.max(2, ...text.split(/\s+/).map((wd) => wd.length));
+  return `min(${max}px, calc((100cqw - ${SLIDE_PAD}px) / ${(longest * em).toFixed(2)}))`;
+}
+
 function Big({ value, active, size, className = "" }: { value: number; active: boolean; size: number; className?: string }) {
   const v = useCountUp(value, 1400, active);
-  const chars = Math.max(2, num(value).length);
-  // Never wider than the frame: shrink long numbers (cqw = % of the frame width).
-  const fontSize = `min(${size}px, ${Math.floor(150 / chars)}cqw)`;
+  // Size from the final value so the number doesn't jump while it counts up.
+  const fontSize = fit(num(value), size, 0.64);
   return <div className={`font-display leading-[0.9] tracking-tight ${className}`} style={{ fontSize }}>{num(v)}</div>;
 }
 
@@ -49,7 +61,7 @@ function InstructorSlide({
       onPointerUp={(e) => e.stopPropagation()}
     >
       <Kicker>Quick question</Kicker>
-      <h2 className="font-display text-[min(42px,10.5cqw)] mt-3 leading-[1.02]">Who taught you DSA?</h2>
+      <h2 className="font-display mt-3 leading-[1.02]" style={{ fontSize: fit("taught", 42) }}>Who taught you DSA?</h2>
       <p className="mt-2 text-sm opacity-70">Pick one to feature on your final card.</p>
       <div className="mt-5 grid grid-cols-2 gap-2">
         {INSTRUCTORS.map((inst) => {
@@ -132,7 +144,7 @@ function buildSlides(
         <>
           <Avatar username={w.username} src={w.avatar} size={88} rounded="20px" />
           <p className="font-mono mt-6 opacity-70">@{w.username}</p>
-          <h2 className="font-display text-[min(60px,15cqw)] leading-[0.95] mt-3">Your {w.year}<br />on LeetCode.</h2>
+          <h2 className="font-display leading-[0.95] mt-3" style={{ fontSize: fit("LeetCode.", 60) }}>Your {w.year}<br />on LeetCode.</h2>
           <p className="mt-6 text-xl opacity-70">Let&apos;s replay it.</p>
         </>
       ),
@@ -143,7 +155,7 @@ function buildSlides(
         <>
           <Kicker>This year you made</Kicker>
           <Big value={y.submissions} active={a} size={104} className="mt-4" />
-          <p className="font-display text-[min(36px,9cqw)] mt-2">submissions.</p>
+          <p className="font-display text-[min(34px,calc((100cqw-56px)/9))] mt-2">submissions.</p>
           <p className="mt-6 text-xl">That&apos;s about {Math.max(1, Math.round(y.submissions / 52))} a week.</p>
         </>
       ),
@@ -154,7 +166,7 @@ function buildSlides(
         <>
           <Kicker>You showed up on</Kicker>
           <Big value={y.activeDays} active={a} size={104} className="mt-4 text-lime" />
-          <p className="font-display text-[min(36px,9cqw)] mt-2">days.</p>
+          <p className="font-display text-[min(34px,calc((100cqw-56px)/9))] mt-2">days.</p>
           <motion.div initial={{ clipPath: "inset(0 100% 0 0)" }} animate={a ? { clipPath: "inset(0 0% 0 0)" } : {}} transition={{ duration: 1.8, ease: "easeOut" }} className="mt-10">
             <Heatmap levels={y.levels} firstWeekday={y.firstWeekday} colors={HEAT_LIME} className="w-full h-24" />
           </motion.div>
@@ -173,7 +185,7 @@ function buildSlides(
         <>
           <Kicker>Longest streak</Kicker>
           <Big value={y.longestStreak} active={a} size={130} className="mt-4" />
-          <p className="font-display text-[min(36px,9cqw)] mt-2">days in a row.</p>
+          <p className="font-display text-[min(34px,calc((100cqw-56px)/9))] mt-2">days in a row.</p>
           <p className="mt-6 text-xl">
             {y.longestStreak >= 30 ? "Unshakeable." : y.longestStreak >= 7 ? "A solid habit." : "Every streak starts with day one."}
           </p>
@@ -185,7 +197,7 @@ function buildSlides(
       render: (a) => (
         <>
           <Kicker>Your peak</Kicker>
-          <p className="font-display text-[min(60px,15cqw)] mt-4">{y.bestMonth?.label ?? "—"}</p>
+          <p className="font-display mt-4 leading-[0.95]" style={{ fontSize: fit(y.bestMonth?.label ?? "—", 60) }}>{y.bestMonth?.label ?? "—"}</p>
           <p className="text-xl mt-2 opacity-80">{y.bestMonth ? `${num(y.bestMonth.count)} submissions` : "No activity yet"}</p>
           <div className="flex items-end gap-2 h-36 mt-8">
             {y.monthly.map((m, i) => (
@@ -236,7 +248,7 @@ function buildSlides(
       render: () => (
         <>
           <Kicker>You think in</Kicker>
-          <p className="font-display text-[min(60px,15cqw)] mt-4 text-lime">{w.languages[0].name}</p>
+          <p className="font-display mt-4 text-lime leading-[0.95]" style={{ fontSize: fit(w.languages[0].name, 60) }}>{w.languages[0].name}</p>
           <ol className="mt-10 space-y-3">
             {w.languages.slice(0, 5).map((l, i) => (
               <motion.li key={l.name} initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.2 + i * 0.12 }} className="flex items-center gap-4 text-2xl">
@@ -258,10 +270,10 @@ function buildSlides(
       render: () => (
         <>
           <Kicker>Your favourite topics</Kicker>
-          <div className="mt-8 flex flex-wrap gap-3">
-            {w.topics.map((t, i) => (
+          <div className="mt-6 flex flex-wrap gap-2.5">
+            {w.topics.slice(0, 6).map((t, i) => (
               <motion.span key={t.name} initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ delay: i * 0.1, type: "spring" }}
-                className="rounded-full border-[3px] border-ink bg-white px-5 py-3 font-display" style={{ fontSize: i === 0 ? 34 : i < 3 ? 24 : 18 }}>
+                className="max-w-full rounded-full border-2 border-ink bg-white px-4 py-2 font-display leading-tight" style={{ fontSize: i === 0 ? fit(t.name, 30) : i < 3 ? fit(t.name, 21) : fit(t.name, 16) }}>
                 {t.name} <span className="font-mono text-sm opacity-60">{num(t.solved)}</span>
               </motion.span>
             ))}
@@ -294,7 +306,7 @@ function buildSlides(
     render: () => (
       <>
         <Kicker>Your power level</Kicker>
-        <motion.p initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", delay: 0.2 }} className="font-display text-[min(72px,17cqw)] mt-6 text-lime leading-[0.95]">
+        <motion.p initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", delay: 0.2 }} className="font-display mt-6 text-lime leading-[0.95]" style={{ fontSize: fit(w.powerLevel.title, 72) }}>
           {w.powerLevel.title}
         </motion.p>
         <p className="mt-6 text-2xl opacity-80">{w.powerLevel.tagline}</p>
@@ -305,9 +317,56 @@ function buildSlides(
   return slides;
 }
 
-/** Where the "next slide" sticker sits; the next slide grows out of it. */
-const STICKER = { x: "36%", y: "40%", scale: 0.16, rotate: -12 };
 const EASE_WIPE = [0.76, 0, 0.24, 1] as const;
+const EASE_SLIDE = [0.65, 0, 0.35, 1] as const;
+
+type Corner = "br" | "tr" | "bl";
+type Entry = { kind: "grow"; corner: Corner } | { kind: "slide"; from: "top" | "right" };
+
+/**
+ * How each slide arrives, in a repeating pattern: grow out of a corner sticker, or
+ * slide in from the top / right. Slide 0 is the first screen and never "arrives".
+ */
+const ENTRIES: Entry[] = [
+  { kind: "grow", corner: "br" },
+  { kind: "slide", from: "top" },
+  { kind: "grow", corner: "tr" },
+  { kind: "slide", from: "right" },
+  { kind: "grow", corner: "bl" },
+  { kind: "slide", from: "top" },
+  { kind: "grow", corner: "br" },
+  { kind: "slide", from: "right" },
+];
+const entryFor = (idx: number): Entry => ENTRIES[(Math.max(1, idx) - 1) % ENTRIES.length];
+
+/** Sticker placement (CSS) and the matching transform that shrinks a full slide onto it. */
+const CORNERS: Record<Corner, { cls: string; x: string; y: string; rotate: number }> = {
+  br: { cls: "bottom-7 right-6", x: "36%", y: "43%", rotate: -12 },
+  tr: { cls: "top-20 right-6", x: "36%", y: "-36%", rotate: 10 },
+  bl: { cls: "bottom-7 left-6", x: "-36%", y: "43%", rotate: 12 },
+};
+
+const FULL = { x: "0%", y: "0%", scale: 1, rotate: 0, borderRadius: 0, filter: "brightness(1)" };
+
+/** Where a slide waits before it arrives (and returns to when you go back past it). */
+function hiddenAt(e: Entry) {
+  if (e.kind === "grow") {
+    const c = CORNERS[e.corner];
+    return { ...FULL, x: c.x, y: c.y, scale: 0.16, rotate: c.rotate, borderRadius: 120, transition: { duration: 0.6, ease: EASE_WIPE } };
+  }
+  return e.from === "top"
+    ? { ...FULL, y: "-100%", transition: { duration: 0.65, ease: EASE_SLIDE } }
+    : { ...FULL, x: "100%", transition: { duration: 0.65, ease: EASE_SLIDE } };
+}
+
+/** What a slide does while the next one arrives on top of it (moves aside, dims). */
+function coveredBy(e: Entry) {
+  const t = { duration: e.kind === "grow" ? 0.7 : 0.65, ease: e.kind === "grow" ? EASE_WIPE : EASE_SLIDE };
+  if (e.kind === "grow") return { ...FULL, scale: 0.94, filter: "brightness(0.7)", transition: t };
+  return e.from === "top"
+    ? { ...FULL, y: "28%", filter: "brightness(0.6)", transition: t }
+    : { ...FULL, x: "-28%", filter: "brightness(0.6)", transition: t };
+}
 
 /** Reveal each top-level element of a slide one after another (fade, rise, unblur). */
 function Reveal({ node, delay }: { node: React.ReactNode; delay: number }) {
@@ -422,17 +481,17 @@ export function StoryViewer({
   const nextSlide = slides[i + 1];
   const downAt = useRef(0);
 
+  const own = entryFor(i);
+  const after = entryFor(i + 1);
+  // The sticker previews the next slide, at the corner it will grow out of.
+  const sticker = nextSlide && after.kind === "grow" ? CORNERS[after.corner] : null;
+
+  // Each slide keeps these variants while it exits, so it knows how it arrived (to
+  // reverse that when you go back) and how the next one covers it.
   const variants = {
-    // Forward: the new slide grows out of the sticker. Back: it is already underneath.
-    enter: (d: number) => (d > 0 ? { ...STICKER, borderRadius: 120 } : { x: 0, y: 0, scale: 1, rotate: 0, borderRadius: 0 }),
-    center: { x: 0, y: 0, scale: 1, rotate: 0, borderRadius: 0, filter: "brightness(1)", transition: { duration: 0.7, ease: EASE_WIPE } },
-    // Forward: recede and dim while it is covered (it must animate *something*, or
-    // framer-motion finishes the exit instantly and the slide vanishes). Back: shrink
-    // back into the sticker.
-    exit: (d: number) =>
-      d > 0
-        ? { scale: 0.94, filter: "brightness(0.7)", transition: { duration: 0.7, ease: EASE_WIPE } }
-        : { ...STICKER, borderRadius: 120, transition: { duration: 0.6, ease: EASE_WIPE } },
+    enter: (d: number) => (d > 0 ? hiddenAt(own) : coveredBy(after)),
+    center: { ...FULL, transition: { duration: own.kind === "grow" ? 0.7 : 0.65, ease: own.kind === "grow" ? EASE_WIPE : EASE_SLIDE } },
+    exit: (d: number) => (d > 0 ? coveredBy(after) : hiddenAt(own)),
   };
 
   return (
@@ -448,17 +507,23 @@ export function StoryViewer({
           className="absolute inset-0 overflow-hidden"
           style={{ background: s.bg, color: s.fg, zIndex: i + 1 }}
         >
-          <div className="pointer-events-none relative h-full px-7 flex flex-col justify-center">
-            <Reveal node={s.render(true)} delay={dir > 0 ? 0.5 : 0.25} />
+          <div
+            className={`pointer-events-none relative h-full px-7 ${sticker?.cls.startsWith("top") ? "pt-36" : "pt-16"} ${
+              sticker && !sticker.cls.startsWith("top") ? "pb-24" : "pb-10"
+            } flex flex-col overflow-hidden`}
+          >
+            <div className="my-auto w-full min-w-0">
+              <Reveal node={s.render(true)} delay={dir > 0 ? 0.5 : 0.25} />
+            </div>
           </div>
 
-          {nextSlide && (
+          {sticker && nextSlide && (
             <motion.div
               aria-hidden
-              className="pointer-events-none absolute bottom-7 right-6 w-16 h-16 rounded-[14px] border-2"
+              className={`pointer-events-none absolute ${sticker.cls} w-16 h-16 rounded-[14px] border-2`}
               style={{ background: nextSlide.bg, borderColor: s.fg, boxShadow: `4px 4px 0 0 ${s.fg === "#fff" ? "rgba(255,255,255,0.85)" : "#0d0d0d"}` }}
-              initial={{ opacity: 0, scale: 0.4, rotate: 20 }}
-              animate={{ opacity: 1, scale: 1, rotate: [-12, -6, -12], y: [0, -6, 0] }}
+              initial={{ opacity: 0, scale: 0.4, rotate: sticker.rotate + 30 }}
+              animate={{ opacity: 1, scale: 1, rotate: [sticker.rotate, sticker.rotate + 6, sticker.rotate], y: [0, -6, 0] }}
               transition={{
                 opacity: { delay: 0.9, duration: 0.3 },
                 scale: { delay: 0.9, type: "spring", stiffness: 260, damping: 16 },

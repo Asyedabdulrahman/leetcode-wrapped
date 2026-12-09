@@ -81,7 +81,7 @@ function focusZoomFor(dots: [number, number][]): number {
   const midLat = ((minLat + maxLat) / 2) * (Math.PI / 180);
   const spanDeg = Math.max(maxLat - minLat, (maxLon - minLon) * Math.cos(midLat), 4);
   const spanRad = (spanDeg * Math.PI) / 180;
-  return Math.max(BASE_MAX_ZOOM, Math.min(7, 0.7 / (0.36 * spanRad)));
+  return Math.max(BASE_MAX_ZOOM, Math.min(6, 0.7 / (0.46 * spanRad)));
 }
 
 /**
@@ -124,6 +124,37 @@ function spreadDots(dots: [number, number][], n: number, center: [number, number
 }
 
 type Member = NonNullable<SiteStats["recent"]>[number];
+
+/**
+ * `k` spread-out spots inside a country for avatar clusters: farthest-point spread,
+ * pulled a quarter of the way toward the middle and snapped back onto real land.
+ */
+function clusterSpots(dots: [number, number][], k: number, center: [number, number]): [number, number][] {
+  if (k <= 1 || dots.length < k) return [center];
+  const lat0 = dots.reduce((a, d) => a + d[0], 0) / dots.length;
+  const lon0 = dots.reduce((a, d) => a + d[1], 0) / dots.length;
+  return spreadDots(dots, k, center).map(([la, lo]) => {
+    const tLa = la + (lat0 - la) * 0.25;
+    const tLo = lo + (lon0 - lo) * 0.25;
+    let best = dots[0];
+    let bestD = Infinity;
+    for (const d of dots) {
+      const dd = (d[0] - tLa) ** 2 + (d[1] - tLo) ** 2;
+      if (dd < bestD) {
+        bestD = dd;
+        best = d;
+      }
+    }
+    return best;
+  });
+}
+
+/** Avatar positions inside one cluster, in units of the avatar radius (a small triangle). */
+const CLUSTER_LAYOUT: Record<number, [number, number][]> = {
+  1: [[0, 0]],
+  2: [[-0.8, 0], [0.8, 0]],
+  3: [[-0.85, -0.5], [0.85, -0.5], [0, 0.75]],
+};
 
 /** Share of a focused country's recent profiles drawn on the globe (the side list shows all). */
 const GLOBE_SHARE = 1 / 3;
@@ -284,16 +315,17 @@ export function LiveGlobe({ stats }: { stats: SiteStats | null }) {
 
       const cx = size / 2;
       const cy = size / 2;
-      // Keep max zoomed radius <= 0.456 * size so the glowing circular rim never clips into square edges
-      const radius = size * 0.36 * zoomCurRef.current;
+      // At zoom 1 the globe nearly fills the (round) canvas and its glow just fits inside it.
+      const radius = size * 0.46 * zoomCurRef.current;
+      const glow = Math.min(radius * 1.08, size / 2);
 
-      const grad = ctx.createRadialGradient(cx, cy, radius * 0.88, cx, cy, radius * 1.15);
+      const grad = ctx.createRadialGradient(cx, cy, radius * 0.9, cx, cy, glow);
       grad.addColorStop(0, "rgba(34, 197, 94, 0.34)");
       grad.addColorStop(0.55, "rgba(34, 197, 94, 0.14)");
       grad.addColorStop(1, "rgba(13, 13, 13, 0)");
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(cx, cy, radius * 1.15, 0, Math.PI * 2);
+      ctx.arc(cx, cy, glow, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.save();
@@ -344,6 +376,7 @@ export function LiveGlobe({ stats }: { stats: SiteStats | null }) {
 
       const hi = highlightIsoRef.current;
       const sel = selectedIsoRef.current;
+      const activeIsos = new Set(activeWin.countries.map((c) => c.name));
       const dotScale = Math.min(2.2, Math.max(1, 1 + (zoomCurRef.current - 1) * 0.45));
       const visDots: { iso: string; x: number; y: number }[] = [];
       for (let i = 0; i < points.length; i++) {
@@ -352,12 +385,15 @@ export function LiveGlobe({ stats }: { stats: SiteStats | null }) {
         if (pz < 0) continue;
         visDots.push({ iso: p.iso, x: px, y: py });
         const isHi = hi === p.iso;
+        const isActive = activeIsos.has(p.iso);
         const alpha = 0.35 + pz * 0.65;
         ctx.fillStyle = isHi
-          ? "#3ddc5a"
-          : `rgba(215, 220, 218, ${(alpha * 0.45).toFixed(2)})`;
+          ? "#5cff7f"
+          : isActive
+            ? `rgba(61, 220, 90, ${(0.45 + pz * 0.5).toFixed(2)})`
+            : `rgba(215, 220, 218, ${(alpha * 0.45).toFixed(2)})`;
         ctx.beginPath();
-        ctx.arc(px, py, (isHi ? 1.85 : 1.35) * dotScale, 0, Math.PI * 2);
+        ctx.arc(px, py, (isHi ? 1.85 : isActive ? 1.6 : 1.35) * dotScale, 0, Math.PI * 2);
         ctx.fill();
       }
       visibleDotsRef.current = visDots;
@@ -401,13 +437,16 @@ export function LiveGlobe({ stats }: { stats: SiteStats | null }) {
       };
 
       const drawBadge = (bx: number, by: number, text: string) => {
-        const r = text.length > 2 ? 9 : 7.5;
+        const r = text.length > 2 ? 11.5 : 10;
         ctx.fillStyle = "#d4ff3a";
         ctx.beginPath();
         ctx.arc(bx, by, r, 0, Math.PI * 2);
         ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#0d0d0d";
+        ctx.stroke();
         ctx.fillStyle = "#0d0d0d";
-        ctx.font = "bold 7.5px monospace";
+        ctx.font = "bold 9px sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(text, bx, by + 0.5);
@@ -446,23 +485,43 @@ export function LiveGlobe({ stats }: { stats: SiteStats | null }) {
         }
 
         if (members.length > 0) {
-          // Not focused: one compact cluster per country. Clicking it focuses the
-          // country (it doesn't open a profile), so the country is always clickable.
-          const [vx, vy, vz] = latLonToVec(coords[0], coords[1]);
-          const { px, py, pz } = project(vx, vy, vz);
-          if (pz <= 0.06) continue;
-          const stack = members.slice(0, 3);
-          const pinR = 10.5;
-          const gap = 11;
-          const x0 = px - ((stack.length - 1) * gap) / 2;
-          stack.forEach((m, idx) => {
-            drawAvatar(m, x0 + idx * gap, py, pinR, isSel ? "#d4ff3a" : "#3ddc5a", isSel ? 2 : 1.5);
-          });
-          const total = Math.max(c.count, members.length);
-          if (total > stack.length) {
-            drawBadge(x0 + (stack.length - 1) * gap + 11, py - 9, `+${total - stack.length}`);
+          // Not focused: a few small clusters spread across the country (2-3 avatars
+          // each, "+N" for the rest of that cluster). Clicking one focuses the country.
+          const pinR = 12.5 * Math.min(1.12, Math.max(0.9, Math.pow(zoomCurRef.current, 0.3)));
+          // As many clusters as fit side by side on the country at this zoom (max 4).
+          const fz = focusZoomByIso.get(c.name) ?? BASE_MAX_ZOOM;
+          const spanPx = (0.7 / (0.46 * fz)) * radius;
+          const k = Math.max(1, Math.min(4, members.length, Math.floor((spanPx / (3.4 * pinR)) ** 2 * 0.6)));
+          const key = `cluster:${c.name}:${k}`;
+          let spots = spreadCacheRef.current.get(key);
+          if (!spots) {
+            spots = clusterSpots(dotsByIso.get(c.name) ?? [], k, coords);
+            spreadCacheRef.current.set(key, spots);
           }
-          pins.push({ iso: c.name, x: px, y: py, r: 12 + ((stack.length - 1) * gap) / 2 + 4 });
+          // Place clusters first; one that would touch an earlier one is merged into
+          // it (its people count toward that cluster's "+N").
+          const placed: { x: number; y: number; group: Member[]; extra: number }[] = [];
+          spots.forEach((spot, j) => {
+            const group = members.filter((_, idx) => idx % spots!.length === j);
+            if (group.length === 0) return;
+            const [vx, vy, vz] = latLonToVec(spot[0], spot[1]);
+            const { px, py, pz } = project(vx, vy, vz);
+            if (pz <= 0.06) return;
+            const near = placed.find((q) => Math.hypot(q.x - px, q.y - py) < pinR * 4.2);
+            if (near) near.extra += group.length;
+            else placed.push({ x: px, y: py, group, extra: 0 });
+          });
+          for (const cl of placed) {
+            const shown = cl.group.slice(0, 3);
+            const layout = CLUSTER_LAYOUT[shown.length];
+            shown.forEach((m, idx) => {
+              const [ox, oy] = layout[idx];
+              drawAvatar(m, cl.x + ox * pinR * 1.05, cl.y + oy * pinR * 1.05, pinR, isSel ? "#d4ff3a" : "#3ddc5a", 2);
+            });
+            const extra = cl.group.length - shown.length + cl.extra;
+            if (extra > 0) drawBadge(cl.x + pinR * 0.95, cl.y + pinR * 2.05, `+${extra > 99 ? 99 : extra}`);
+            pins.push({ iso: c.name, x: cl.x, y: cl.y + pinR * 0.3, r: pinR * 2.3 });
+          }
           continue;
         }
 
@@ -529,7 +588,7 @@ export function LiveGlobe({ stats }: { stats: SiteStats | null }) {
 
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [points, graticule, activeWin.countries, membersByIso, dotsByIso]);
+  }, [points, graticule, activeWin.countries, membersByIso, dotsByIso, focusZoomByIso]);
 
   // Spread positions depend on the member list; drop them when it changes.
   useEffect(() => {
@@ -541,11 +600,12 @@ export function LiveGlobe({ stats }: { stats: SiteStats | null }) {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
       const rect = canvas.getBoundingClientRect();
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
       const half = rect.width / 2;
-      if (Math.hypot(mx - half, my - half) > rect.width * 0.44 * zoomCurRef.current) return;
+      if (Math.hypot(mx - half, my - half) > rect.width * 0.5) return;
       e.preventDefault();
       setZoom((z) => Math.max(MIN_ZOOM, Math.min(maxZoomRef.current, +(z * Math.exp(-e.deltaY * 0.0015)).toFixed(3))));
     };
@@ -765,7 +825,7 @@ export function LiveGlobe({ stats }: { stats: SiteStats | null }) {
         </div>
 
         <div className="relative flex flex-col items-center min-w-0">
-          <div className="relative w-full max-w-[350px] sm:max-w-[540px] aspect-square">
+          <div className="relative w-full max-w-[350px] sm:max-w-[600px] aspect-square">
             <canvas
               ref={canvasRef}
               className="w-full h-full rounded-full cursor-grab active:cursor-grabbing touch-none"
@@ -845,12 +905,12 @@ export function LiveGlobe({ stats }: { stats: SiteStats | null }) {
               </div>
             )}
 
-            <div className="absolute right-0 bottom-4 flex flex-col gap-2">
+            <div className="absolute -right-2 bottom-2 flex flex-col gap-2.5">
               <button
                 type="button"
                 aria-label="Zoom in"
                 onClick={() => setZoom((z) => Math.min(maxZoomRef.current, +(z * 1.25).toFixed(3)))}
-                className="cursor-pointer w-9 h-9 rounded-full border border-white/20 bg-white/5 hover:bg-white/15 font-mono text-sm"
+                className="cursor-pointer w-11 h-11 rounded-full border border-white/20 bg-[#111312] hover:bg-white/10 hover:border-white/40 text-lg text-white/90 transition-colors"
               >
                 +
               </button>
@@ -858,7 +918,7 @@ export function LiveGlobe({ stats }: { stats: SiteStats | null }) {
                 type="button"
                 aria-label="Zoom out"
                 onClick={() => setZoom((z) => Math.max(MIN_ZOOM, +(z / 1.25).toFixed(3)))}
-                className="cursor-pointer w-9 h-9 rounded-full border border-white/20 bg-white/5 hover:bg-white/15 font-mono text-sm"
+                className="cursor-pointer w-11 h-11 rounded-full border border-white/20 bg-[#111312] hover:bg-white/10 hover:border-white/40 text-lg text-white/90 transition-colors"
               >
                 −
               </button>
@@ -869,15 +929,15 @@ export function LiveGlobe({ stats }: { stats: SiteStats | null }) {
                   clearFocus();
                   targetRef.current = { lon: -78.9, lat: 21.5 };
                 }}
-                className="cursor-pointer w-9 h-9 rounded-full border border-white/20 bg-white/5 hover:bg-white/15 font-mono text-sm"
+                className="cursor-pointer w-11 h-11 rounded-full border border-white/20 bg-[#111312] hover:bg-white/10 hover:border-white/40 text-lg text-white/90 transition-colors"
               >
                 ↺
               </button>
             </div>
           </div>
           <p className="mt-2 font-mono text-[10px] tracking-mono text-white/40 uppercase">
-            <span className="lg:hidden">Swipe to spin · Pinch or +/− to zoom</span>
-            <span className="hidden lg:inline">Drag to spin · Scroll on globe to zoom</span>
+            <span className="lg:hidden">Swipe to spin · +/− to zoom</span>
+            <span className="hidden lg:inline">Drag to spin · ⌘/Ctrl + scroll to zoom</span>
           </p>
 
           {selectedCountry && (
