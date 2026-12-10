@@ -1,5 +1,6 @@
 [package]
 name = "lc-wrapped-api"
+default-run = "lc-wrapped-api"
 version = "0.1.0"
 edition = "2021"
 
@@ -16,7 +17,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 thiserror = "2"
 fastrand = "2"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "json"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "any", "sqlite", "postgres", "tls-rustls-ring-webpki", "json"] }
 
 [profile.release]
 opt-level = 3

@@ -69,7 +69,7 @@ async fn main() {
     let db = match cfg.database_url.as_deref() {
         Some(url) => match db::Db::connect(url).await {
             Ok(db) => {
-                tracing::info!("connected to sqlite database");
+                tracing::info!(postgres = url.starts_with("postgres"), "connected to database");
                 Some(db)
             }
             Err(e) => {
