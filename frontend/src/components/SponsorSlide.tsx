@@ -153,7 +153,7 @@ export function SponsorSlide({ progress, onBack }: { progress: number; onBack: (
         onClick={() => trackAd(SPONSOR.id, "click")}
         target="_blank"
         rel="noopener sponsored"
-        className="pointer-events-auto mr-[88px] flex items-center justify-center gap-2 rounded-full py-3.5 text-[15px] font-semibold text-white shadow-[0_8px_20px_-8px_rgba(124,92,246,0.75)] transition-transform hover:-translate-y-0.5"
+        className="pointer-events-auto mr-[84px] flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 py-3.5 text-[min(15px,4.1cqw)] font-semibold text-white shadow-[0_8px_20px_-8px_rgba(124,92,246,0.75)] transition-transform hover:-translate-y-0.5"
         style={{ background: SPONSOR.gradient }}
       >
         {SPONSOR.cta} <span aria-hidden>→</span>
