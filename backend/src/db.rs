@@ -85,7 +85,98 @@ impl Db {
         .execute(&self.pool)
         .await?;
 
+        sqlx::query(
+            r#"
+            CREATE TABLE IF NOT EXISTS ad_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts INTEGER NOT NULL,
+                ad TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                country TEXT NOT NULL,
+                device TEXT NOT NULL
+            )
+            "#,
+        )
+        .execute(&self.pool)
+        .await?;
+        sqlx::query("CREATE INDEX IF NOT EXISTS ad_events_ad_ts ON ad_events (ad, ts)")
+            .execute(&self.pool)
+            .await?;
+
         Ok(())
+    }
+
+    /// One sponsored-slide view or click.
+    pub async fn record_ad_event(&self, ad: &str, kind: &str, country: &str, device: &str) {
+        let res = sqlx::query("INSERT INTO ad_events (ts, ad, kind, country, device) VALUES (?, ?, ?, ?, ?)")
+            .bind(Utc::now().timestamp())
+            .bind(ad)
+            .bind(kind)
+            .bind(country)
+            .bind(device)
+            .execute(&self.pool)
+            .await;
+        if let Err(e) = res {
+            tracing::warn!(error = %e, ad, kind, "failed to record ad event");
+        }
+    }
+
+    /// Views, clicks and click-through rate for one ad: all time, last 7 days, last
+    /// 24 hours, plus clicks per day (last 14 days) and top countries / devices.
+    pub async fn ad_report(&self, ad: &str) -> Result<serde_json::Value, sqlx::Error> {
+        let now = Utc::now().timestamp();
+        let mut windows = serde_json::Map::new();
+        for (label, since) in [("allTime", 0), ("last7Days", now - 7 * 86_400), ("last24Hours", now - 86_400)] {
+            let row = sqlx::query(
+                "SELECT COALESCE(SUM(kind = 'view'), 0) AS views, COALESCE(SUM(kind = 'click'), 0) AS clicks \
+                 FROM ad_events WHERE ad = ? AND ts >= ?",
+            )
+            .bind(ad)
+            .bind(since)
+            .fetch_one(&self.pool)
+            .await?;
+            let views: i64 = row.try_get("views")?;
+            let clicks: i64 = row.try_get("clicks")?;
+            let ctr = if views > 0 { (clicks as f64 * 1000.0 / views as f64).round() / 10.0 } else { 0.0 };
+            windows.insert(label.into(), serde_json::json!({ "views": views, "clicks": clicks, "ctrPercent": ctr }));
+        }
+
+        let days = sqlx::query(
+            "SELECT date(ts, 'unixepoch', '+5 hours', '+30 minutes') AS day, \
+                    SUM(kind = 'view') AS views, SUM(kind = 'click') AS clicks \
+             FROM ad_events WHERE ad = ? AND ts >= ? GROUP BY day ORDER BY day DESC",
+        )
+        .bind(ad)
+        .bind(now - 14 * 86_400)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .filter_map(|r| {
+            Some(serde_json::json!({
+                "day": r.try_get::<String, _>("day").ok()?,
+                "views": r.try_get::<i64, _>("views").ok()?,
+                "clicks": r.try_get::<i64, _>("clicks").ok()?,
+            }))
+        })
+        .collect::<Vec<_>>();
+
+        let mut breakdown = serde_json::Map::new();
+        for col in ["country", "device"] {
+            let rows = sqlx::query(&format!(
+                "SELECT {col} AS k, COUNT(*) AS n FROM ad_events WHERE ad = ? AND kind = 'click' \
+                 GROUP BY {col} ORDER BY n DESC LIMIT 10"
+            ))
+            .bind(ad)
+            .fetch_all(&self.pool)
+            .await?;
+            let m: serde_json::Map<String, serde_json::Value> = rows
+                .into_iter()
+                .filter_map(|r| Some((r.try_get::<String, _>("k").ok()?, r.try_get::<i64, _>("n").ok()?.into())))
+                .collect();
+            breakdown.insert(format!("clicksBy{}", if col == "country" { "Country" } else { "Device" }), m.into());
+        }
+
+        Ok(serde_json::json!({ "ad": ad, "totals": windows, "daily": days, "breakdown": breakdown, "timezone": "IST" }))
     }
 
     /// Load profiles still within `STALE_TTL` into the in-memory store on startup.
@@ -254,6 +345,15 @@ mod tests {
 
         let (wrapped, recent) = db.load_stats().await;
         assert_eq!(wrapped, vec!["alice"]);
+
+        db.record_ad_event("vanakkam-dsa", "view", "IN", "Phone").await;
+        db.record_ad_event("vanakkam-dsa", "view", "IN", "Desktop").await;
+        db.record_ad_event("vanakkam-dsa", "click", "IN", "Phone").await;
+        let r = db.ad_report("vanakkam-dsa").await.unwrap();
+        assert_eq!(r["totals"]["allTime"]["views"], 2);
+        assert_eq!(r["totals"]["allTime"]["clicks"], 1);
+        assert_eq!(r["totals"]["allTime"]["ctrPercent"], 50.0);
+        assert_eq!(r["breakdown"]["clicksByCountry"]["IN"], 1);
         assert_eq!(recent.len(), 1);
         assert_eq!(recent[0].username, "Alice");
         assert_eq!(recent[0].country.as_deref(), Some("IN"));

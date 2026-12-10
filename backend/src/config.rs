@@ -27,6 +27,8 @@ pub struct Config {
     pub user_agent: String,
     pub upstream_timeout: Duration,
     pub allowed_origins: Vec<String>,
+    /// Secret for private reports (ad clicks). Unset = reports are disabled.
+    pub admin_key: Option<String>,
     pub mock: bool,
     pub rate_limit_per_min: u32,
     pub trust_proxy: bool,
@@ -118,6 +120,7 @@ impl Config {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect(),
+            admin_key: env::var("ADMIN_KEY").ok().map(|k| k.trim().to_string()).filter(|k| k.len() >= 8),
             mock: matches!(env::var("MOCK_MODE").as_deref(), Ok("1") | Ok("true")),
             rate_limit_per_min: var("RATE_LIMIT_PER_MIN", 30),
             trust_proxy: matches!(env::var("TRUST_PROXY").as_deref(), Ok("1") | Ok("true")),

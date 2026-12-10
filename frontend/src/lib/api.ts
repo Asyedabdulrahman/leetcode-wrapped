@@ -13,6 +13,16 @@ export class ApiError extends Error {
  */
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/+$/, "");
 
+/**
+ * Counts a sponsored-slide view or click. Fire-and-forget: `keepalive` lets a click
+ * still be sent while the link opens, and errors are ignored.
+ */
+export function trackAd(ad: string, kind: "view" | "click") {
+  try {
+    void fetch(`${API_BASE}/api/ad/${encodeURIComponent(ad)}/${kind}`, { keepalive: true }).catch(() => {});
+  } catch {}
+}
+
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {

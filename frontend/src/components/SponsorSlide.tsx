@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { SPONSOR } from "@/lib/sponsor";
+import { trackAd } from "@/lib/api";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 const rise = (delay: number) => ({
@@ -62,6 +63,7 @@ function Code({ typed }: { typed: number }) {
  */
 export function SponsorSlide({ progress, onBack }: { progress: number; onBack: () => void }) {
   const typed = useTyped(900, 70);
+  useEffect(() => trackAd(SPONSOR.id, "view"), []);
   const done = typed >= CODE_LEN;
   const secs = Math.max(1, Math.ceil((1 - progress) * (SPONSOR.ms / 1000)));
 
@@ -120,12 +122,12 @@ export function SponsorSlide({ progress, onBack }: { progress: number; onBack: (
       </motion.p>
 
       <motion.div {...rise(0.75)} className="mt-[min(32px,4.5cqh)] overflow-hidden rounded-[14px] border border-ink/10 bg-white shadow-[0_6px_24px_-10px_rgba(13,13,13,0.25)]">
-        <div className="flex items-center justify-between border-b border-ink/10 px-3.5 py-2.5 font-mono text-[11px]">
-          <span>
+        <div className="flex items-center justify-between gap-2 border-b border-ink/10 px-3.5 py-2.5 font-mono text-[11px] whitespace-nowrap">
+          <span className="min-w-0 truncate">
             <span style={{ color: SPONSOR.accent }}>Python3</span> · two_sum.py
           </span>
           <span
-            className={`rounded-[6px] px-2 py-0.5 text-[10px] transition-colors duration-300 ${
+            className={`shrink-0 rounded-[6px] px-2 py-0.5 text-[10px] transition-colors duration-300 ${
               done ? "bg-[#e7f8ec] text-[#16a34a]" : "bg-ink/5 text-ink/50"
             }`}
           >
@@ -148,6 +150,7 @@ export function SponsorSlide({ progress, onBack }: { progress: number; onBack: (
       <motion.a
         {...rise(0.9)}
         href={SPONSOR.url}
+        onClick={() => trackAd(SPONSOR.id, "click")}
         target="_blank"
         rel="noopener sponsored"
         className="pointer-events-auto mr-[88px] flex items-center justify-center gap-2 rounded-full py-3.5 text-[15px] font-semibold text-white shadow-[0_8px_20px_-8px_rgba(124,92,246,0.75)] transition-transform hover:-translate-y-0.5"

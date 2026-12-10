@@ -40,6 +40,8 @@ struct AppState {
     client: LeetCodeClient,
     store: Arc<Store>,
     not_found: Cache<Key, ()>,
+    /// "ip|ad|kind" seen recently, so reloads and repeat taps count once per 30 min.
+    ad_seen: Cache<String, ()>,
     stats: Arc<SiteStats>,
     db: Option<db::Db>,
 }
@@ -82,6 +84,7 @@ async fn main() {
         client: LeetCodeClient::new(&cfg),
         store: Arc::new(Store::new(cfg.cache_ttl, cfg.stale_ttl, cfg.cache_capacity, cfg.cache_file.clone())),
         not_found: Cache::builder().max_capacity(10_000).time_to_live(cfg.not_found_ttl).build(),
+        ad_seen: Cache::builder().max_capacity(100_000).time_to_live(Duration::from_secs(30 * 60)).build(),
         stats: Arc::new(SiteStats::load(cfg.stats_file.clone(), cfg.rate_limit_per_min)),
         db: db.clone(),
         cfg: cfg.clone(),
@@ -134,6 +137,8 @@ async fn main() {
         .route("/api/stats", get(site_stats))
         .route("/api/wrapped/{username}", get(wrapped))
         .route("/api/compare/{a}/{b}", get(compare))
+        .route("/api/ad/{ad}/report", get(ad_report))
+        .route("/api/ad/{ad}/{kind}", get(ad_event))
         .layer(CompressionLayer::new())
         .layer(cors)
         .layer(TraceLayer::new_for_http())
@@ -382,6 +387,63 @@ async fn site_stats(
         [(header::CACHE_CONTROL, "no-store")],
         Json(json!({ "activeNow": active, "totalWrapped": total, "recent": recent, "telemetry": telemetry })),
     ))
+}
+
+/// Sponsor ids are short slugs like "vanakkam-dsa".
+fn valid_ad(ad: &str) -> bool {
+    !ad.is_empty() && ad.len() <= 40 && ad.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Counts a sponsored-slide `view` or `click` (once per visitor per 30 minutes).
+async fn ad_event(
+    State(s): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path((ad, kind)): Path<(String, String)>,
+) -> Result<impl IntoResponse, AppError> {
+    if !valid_ad(&ad) || !matches!(kind.as_str(), "view" | "click") {
+        return Err(AppError::BadRequest("unknown ad event".into()));
+    }
+    let ip = client_ip(&s.cfg, &headers, peer);
+    s.stats.allow_read(ip).map_err(AppError::RateLimited)?;
+    let key = format!("{ip}|{ad}|{kind}");
+    if !s.ad_seen.contains_key(&key) {
+        s.ad_seen.insert(key, ()).await;
+        if let Some(db) = s.db.clone() {
+            let (country, _, device) = extract_meta(&headers, None);
+            tokio::spawn(async move { db.record_ad_event(&ad, &kind, &country, &device).await });
+        }
+    }
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(json!({ "ok": true }))))
+}
+
+/// Private report: GET /api/ad/{ad}/report?key=<ADMIN_KEY>. A plain 404 without a valid key.
+async fn ad_report(
+    State(s): State<AppState>,
+    Path(ad): Path<String>,
+    Query(q): Query<ReportQuery>,
+) -> axum::response::Response {
+    let not_found = || (axum::http::StatusCode::NOT_FOUND, "not found").into_response();
+    let ok = match (&s.cfg.admin_key, &q.key) {
+        (Some(want), Some(got)) => want.len() == got.len() && want.bytes().zip(got.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0,
+        _ => false,
+    };
+    if !ok || !valid_ad(&ad) {
+        return not_found();
+    }
+    let Some(db) = s.db.clone() else { return not_found() };
+    match db.ad_report(&ad).await {
+        Ok(report) => ([(header::CACHE_CONTROL, "no-store")], Json(report)).into_response(),
+        Err(e) => {
+            tracing::warn!(error = %e, "ad report failed");
+            not_found()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ReportQuery {
+    key: Option<String>,
 }
 
 async fn wrapped(
